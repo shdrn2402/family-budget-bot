@@ -5,14 +5,14 @@ rest is in tests/test_entry_checks.py) and saving (bot/services/expense.py). Par
 Tests named test_current_behaviour_... record known problems on purpose. A fix should
 update them deliberately.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 import pytest
 
 from bot.services.entry_checks import Entry, EntryError, Reason, check_message
-from bot.services.expense import get_local_date, resolve_category_from_alias, save_expense_item
+from bot.services.expense import TypedMessage, get_local_date, resolve_category_from_alias, save_expense_item
 from tests.integration.conftest import (
     CATEGORY_INTERNAL_TRANSFER,
     CATEGORY_OTHER_INCOME,
@@ -101,8 +101,12 @@ def _entry(household: Household, **overrides: Any) -> Entry:
     return Entry(**fields | overrides)
 
 
+def _message(household: Household) -> TypedMessage:
+    return TypedMessage(household.user_id, 10, "testcoffee testcash 25", datetime.now(timezone.utc))
+
+
 async def test_cash_expense_is_confirmed_and_negative(db: psycopg.AsyncConnection, household: Household) -> None:
-    result = await save_expense_item(_entry(household), CATEGORY_RESTAURANTS, household.user_id, db, "manual_text")
+    result = await save_expense_item(_entry(household), CATEGORY_RESTAURANTS, _message(household), db, "manual_text")
     await db.commit()
 
     assert result["status"] == "confirmed"
@@ -127,7 +131,7 @@ async def test_non_cash_entries_are_pending(
 ) -> None:
     """Anything that isn't a cash account waits for a statement to confirm it."""
     entry = _entry(household, account_type=account_type)
-    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, household.user_id, db, "manual_text")
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, _message(household), db, "manual_text")
     assert result["status"] == "pending"
 
 
@@ -145,7 +149,7 @@ async def test_amount_sign_follows_the_category_group(
     db: psycopg.AsyncConnection, household: Household, category_id: int | None, amount: float, expected: float
 ) -> None:
     entry = _entry(household, item_name="something", amount=amount)
-    result = await save_expense_item(entry, category_id, household.user_id, db, "manual_text")
+    result = await save_expense_item(entry, category_id, _message(household), db, "manual_text")
     assert result["db_amount"] == expected
 
 
@@ -153,7 +157,7 @@ async def test_income_keyword_without_category_becomes_other_income(
     db: psycopg.AsyncConnection, household: Household
 ) -> None:
     entry = _entry(household, item_name="зарплата march", amount=5000)
-    result = await save_expense_item(entry, None, household.user_id, db, "manual_text")
+    result = await save_expense_item(entry, None, _message(household), db, "manual_text")
     await db.commit()
 
     assert result["db_amount"] == 5000.0
@@ -163,7 +167,7 @@ async def test_income_keyword_without_category_becomes_other_income(
 async def test_explicit_date_and_comment_are_stored(db: psycopg.AsyncConnection, household: Household) -> None:
     day = get_local_date() - timedelta(days=2)
     entry = _entry(household, day=day, comment="with friends")
-    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, household.user_id, db, "manual_voice")
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, _message(household), db, "manual_voice")
     await db.commit()
 
     row = await _transaction(db, result["id"])

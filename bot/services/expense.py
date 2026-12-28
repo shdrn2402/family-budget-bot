@@ -1,6 +1,7 @@
+from dataclasses import dataclass
 from typing import Optional
 import psycopg
-from db import categories, merchant_rules, transactions
+from db import categories, merchant_rules, raw_bot, transactions
 import zoneinfo
 from datetime import datetime, date
 from bot.config import Config
@@ -32,13 +33,37 @@ async def resolve_category_from_alias(item_name: str, conn: psycopg.AsyncConnect
     """Find the category of a typed item name (app.merchant_rules)."""
     return await merchant_rules.find_category(conn, item_name.lower().strip())
 
+@dataclass(frozen=True)
+class TypedMessage:
+    user_id: int
+    message_id: int
+    text: str
+    sent_at: datetime
+
+
 async def save_expense_item(
-    entry: Entry, category_id: int | None, user_id: int, conn: psycopg.AsyncConnection, source_type: str
+    entry: Entry, category_id: int | None, message: TypedMessage, conn: psycopg.AsyncConnection, source_type: str
 ) -> dict:
     """
-    Saves a checked entry. Identifies income vs expense by the category.
+    Saves a checked entry: as it was typed (raw_bot) and in the ledger. The caller owns the transaction.
+    Identifies income vs expense by the category.
     Returns {"id": int, "db_amount": float, "status": str}.
     """
+    await raw_bot.insert_entry(
+        conn,
+        user_id=message.user_id,
+        message_id=message.message_id,
+        item_no=entry.number,
+        raw_text=message.text,
+        expense_date=entry.day,
+        item_name=entry.item_name,
+        amount=entry.amount,
+        account=entry.account,
+        account_id=entry.account_id,
+        comment=entry.comment,
+        sent_at=message.sent_at,
+    )
+
     status = 'confirmed' if entry.account_type == 'cash' else 'pending'
     parent_id = await categories.get_parent_id(conn, category_id) if category_id else None
 
@@ -51,7 +76,7 @@ async def save_expense_item(
 
     tx_id = await transactions.insert_manual(
         conn,
-        user_id=user_id,
+        user_id=message.user_id,
         account_id=entry.account_id,
         category_id=category_id,
         amount=db_amount,
@@ -60,6 +85,8 @@ async def save_expense_item(
         day=entry.day,
         source_type=source_type,
         status=status,
+        message_id=message.message_id,
+        item_no=entry.number,
     )
 
     return {

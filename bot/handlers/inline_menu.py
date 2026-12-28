@@ -5,7 +5,7 @@ from psycopg import AsyncConnection
 from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
 from bot.services.expense import resolve_amount_sign
-from db import categories, merchant_rules, pool, transactions
+from db import categories, merchant_rules, pool, raw_bot, transactions
 
 from bot.texts import get_text
 from budget_core.categorize import clean_name
@@ -131,7 +131,8 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         elif data.startswith("delete_tx:"):
             _, tx_id, tx_ids_str, page = data.split(":")
             async with pool.connection() as conn:
-                await transactions.delete(conn, int(tx_id))
+                entry = await transactions.delete(conn, int(tx_id))
+                await raw_bot.add_action(conn, entry, raw_bot.Action.DELETE)
             
             await query.answer(get_text("record_deleted", user_lang))
             
@@ -243,10 +244,12 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                     parent_id = await categories.get_parent_id(conn, cat_id_int)
                     new_amount = resolve_amount_sign(tx['amount'], parent_id)
                     if whole_shop:
-                        await transactions.set_category(conn, tx['id'], cat_id_int, new_amount)
+                        entry = await transactions.set_category(conn, tx['id'], cat_id_int, new_amount)
+                        await raw_bot.add_action(conn, entry, raw_bot.Action.SET_CATEGORY_SHOP, cat_id)
                         rule_applies = await _change_shop_rule(conn, tx, cat_id_int)
                     else:
-                        await transactions.set_manual_category(conn, tx['id'], cat_id_int, new_amount)
+                        entry = await transactions.set_manual_category(conn, tx['id'], cat_id_int, new_amount)
+                        await raw_bot.add_action(conn, entry, raw_bot.Action.SET_CATEGORY, cat_id)
 
             if not whole_shop:
                 confirm_text = get_text("category_saved_one", lang)

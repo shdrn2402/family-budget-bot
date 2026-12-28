@@ -70,6 +70,9 @@ async def latest_date(conn: AsyncConnection, source_type: str) -> date | None:
 
 # --- Edits ----------------------------------------------------------------------------
 
+# An edit returns the typed entry behind the row (user_id, message_id, item_no) for db/raw_bot.py, or None if
+# there is no such row. message_id and item_no are None for a row that was not typed in.
+
 async def insert_manual(
     conn: AsyncConnection,
     *,
@@ -82,38 +85,54 @@ async def insert_manual(
     day: date,
     source_type: str,
     status: str,
+    message_id: int,
+    item_no: int,
 ) -> int:
     """Insert a typed entry and return its id."""
     cur = await conn.execute(
         """
-        INSERT INTO transactions (user_id, account_id, category_id, amount, description, comment, date, source_type, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s::date, %s, %s)
+        INSERT INTO transactions (user_id, account_id, category_id, amount, description, comment, date, source_type, status,
+                                  message_id, item_no)
+        VALUES (%s, %s, %s, %s, %s, %s, %s::date, %s, %s, %s, %s)
         RETURNING id;
         """,
-        (user_id, account_id, category_id, amount, description, comment, day, source_type, status),
+        (user_id, account_id, category_id, amount, description, comment, day, source_type, status,
+         message_id, item_no),
     )
     row = await cur.fetchone()
     return row["id"]
 
 
-async def delete(conn: AsyncConnection, tx_id: int) -> None:
-    await conn.execute("DELETE FROM transactions WHERE id = %s;", (tx_id,))
+async def delete(conn: AsyncConnection, tx_id: int) -> dict | None:
+    cur = await conn.execute(
+        "DELETE FROM transactions WHERE id = %s RETURNING user_id, message_id, item_no;", (tx_id,)
+    )
+    return await cur.fetchone()
 
 
-async def rename(conn: AsyncConnection, tx_id: int, description: str) -> None:
-    await conn.execute("UPDATE transactions SET description = %s WHERE id = %s;", (description, tx_id))
+async def rename(conn: AsyncConnection, tx_id: int, description: str) -> dict | None:
+    cur = await conn.execute(
+        "UPDATE transactions SET description = %s WHERE id = %s RETURNING user_id, message_id, item_no;",
+        (description, tx_id),
+    )
+    return await cur.fetchone()
 
 
-async def set_amount(conn: AsyncConnection, tx_id: int, amount: Amount) -> None:
-    await conn.execute("UPDATE transactions SET amount = %s WHERE id = %s;", (amount, tx_id))
+async def set_amount(conn: AsyncConnection, tx_id: int, amount: Amount) -> dict | None:
+    cur = await conn.execute(
+        "UPDATE transactions SET amount = %s WHERE id = %s RETURNING user_id, message_id, item_no;", (amount, tx_id)
+    )
+    return await cur.fetchone()
 
 
-async def set_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> None:
+async def set_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> dict | None:
     """Change the automatic category (and drop a manual one), with the amount re-signed for it by the caller."""
-    await conn.execute(
-        "UPDATE transactions SET category_id = %s, manual_category_id = NULL, amount = %s WHERE id = %s;",
+    cur = await conn.execute(
+        "UPDATE transactions SET category_id = %s, manual_category_id = NULL, amount = %s WHERE id = %s "
+        "RETURNING user_id, message_id, item_no;",
         (category_id, amount, tx_id),
     )
+    return await cur.fetchone()
 
 
 async def fill_category(conn: AsyncConnection, ids: list[int], category_id: int) -> None:
@@ -123,11 +142,14 @@ async def fill_category(conn: AsyncConnection, ids: list[int], category_id: int)
     )
 
 
-async def set_manual_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> None:
+async def set_manual_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> dict | None:
     """Set the category of this row only. It wins over the automatic one, which stays as it is."""
-    await conn.execute(
-        "UPDATE transactions SET manual_category_id = %s, amount = %s WHERE id = %s;", (category_id, amount, tx_id)
+    cur = await conn.execute(
+        "UPDATE transactions SET manual_category_id = %s, amount = %s WHERE id = %s "
+        "RETURNING user_id, message_id, item_no;",
+        (category_id, amount, tx_id),
     )
+    return await cur.fetchone()
 
 
 # --- Statement import -------------------------------------------------------------------

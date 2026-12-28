@@ -12,7 +12,8 @@ Rows are compared as a multiset on the fields listed in tests/scenario_loader.py
 so row order and database ids don't matter.
 """
 from collections import Counter
-from datetime import datetime, time
+from datetime import datetime, time, timezone
+from itertools import count
 from typing import Any
 
 import psycopg
@@ -21,11 +22,12 @@ import yaml
 
 from db import accounts, merchant_rules, transactions
 from bot.services.entry_checks import check_message
-from bot.services.expense import save_expense_item
+from bot.services.expense import TypedMessage, save_expense_item
 from bot.services.statement_batch import prepare_statement_batch
 from tests.scenario_loader import Household, Scenario, load_household, load_scenario, normalize_row, scenario_paths
 
 HOUSEHOLD = load_household()
+MESSAGE_IDS = count(1)
 
 
 async def _apply_household(db: psycopg.AsyncConnection, household: Household) -> None:
@@ -80,7 +82,8 @@ async def _run_step(db: psycopg.AsyncConnection, household: Household, kind: str
             return
         assert not checked.errors, checked.errors
         [entry] = checked.entries
-        result = await save_expense_item(entry, household.categories[step["category"]], user_id, db, "manual_text")
+        message = TypedMessage(user_id, next(MESSAGE_IDS), text, datetime.now(timezone.utc))
+        result = await save_expense_item(entry, household.categories[step["category"]], message, db, "manual_text")
         await db.commit()
         if expect:
             assert result["status"] == expect, result

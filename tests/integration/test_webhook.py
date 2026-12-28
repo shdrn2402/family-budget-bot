@@ -3,6 +3,7 @@ import multiprocessing
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 import boto3
@@ -15,8 +16,8 @@ from telegram.request import HTTPXRequest
 from bot import webhook
 from bot.config import Config
 from bot.services.backup import BackupResult
-from db import pool
-from tests.integration.conftest import Household, connect
+from db import pool, transactions
+from tests.integration.conftest import CATEGORY_RESTAURANTS, CATEGORY_SALARY, Household, connect
 from tests.integration.lambda_bot import BOT, TOKEN, FakeTelegram, deliver, request
 
 BUCKET = "test-landing"
@@ -53,8 +54,9 @@ def _message(user_id: int = 1001, **content: Any) -> dict[str, Any]:
     }
 
 
-def _text(update_id: int, text: str, user_id: int = 1001) -> dict[str, Any]:
-    return {"update_id": update_id, "message": _message(user_id, text=text)}
+def _text(update_id: int, text: str, user_id: int = 1001, message_id: int | None = None, **content: Any) -> dict[str, Any]:
+    message = _message(user_id, text=text, **content) | {"message_id": message_id or update_id}
+    return {"update_id": update_id, "message": message}
 
 
 def _press(update_id: int, data: str, question: dict[str, Any]) -> dict[str, Any]:
@@ -121,10 +123,172 @@ def test_an_old_claim_does_not_swallow_a_new_update_with_the_same_number(
     webhook.handler(request(_text(1, "testcoffee testcash 25")), None)
     with connect(seeded_url) as conn:
         conn.execute("UPDATE app.telegram_updates SET received_at = now() - interval '8 days'")
-    webhook.handler(request(_text(1, "taxi testcash 40")), None)
-    webhook.handler(request(_text(1, "taxi testcash 40")), None)
+    webhook.handler(request(_text(1, "taxi testcash 40", message_id=2)), None)
+    webhook.handler(request(_text(1, "taxi testcash 40", message_id=2)), None)
     assert [name for name, *_ in _entries(seeded_url)] == ["testcoffee", "taxi"]
 
+
+# --- What was typed and changed is kept as it was (#115) --------------------------------
+
+def _typed(url: URL) -> list[tuple[Any, ...]]:
+    with connect(url) as conn:
+        return conn.execute("SELECT * FROM raw.raw_bot ORDER BY user_id, message_id, item_no").fetchall()
+
+
+def _actions(url: URL) -> list[tuple[Any, ...]]:
+    with connect(url) as conn:
+        return conn.execute(
+            "SELECT user_id, message_id, item_no, action, value FROM raw.raw_bot_actions ORDER BY id"
+        ).fetchall()
+
+
+def _ids(url: URL) -> list[int]:
+    with connect(url) as conn:
+        return [tx_id for (tx_id,) in conn.execute("SELECT id FROM budget.transactions ORDER BY id")]
+
+
+def _click(update_id: int, data: str) -> None:
+    menu = {"message_id": 900, "date": 1, "chat": {"id": 1001, "type": "private"}, "from": BOT, "text": "?"}
+    webhook.handler(request(_press(update_id, data, menu)), None)
+
+
+def _answer(update_id: int, question: str, text: str) -> None:
+    asked = {"message_id": 900, "date": 1, "chat": {"id": 1001, "type": "private"}, "from": BOT, "text": question}
+    webhook.handler(request(_text(update_id, text, reply_to_message=asked)), None)
+
+
+def test_every_entry_is_kept_as_typed_and_the_ledger_leads_to_it(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL, household: Household
+) -> None:
+    text = "TestCoffee TestCash 12,50 with Anna nis,\n taxi testtransit 400 yesterday"
+    webhook.handler(request(_text(1, text, message_id=77)), None)
+
+    cash, transit = household.cash_account, household.transit_account
+    rows = _typed(seeded_url)
+    assert [row[:-1] for row in rows] == [
+        (1001, 77, 1, text, date(2026, 6, 2), "testcoffee", Decimal("12.5"), "TestCash", cash, "with Anna", LATE_EVENING),
+        (1001, 77, 2, text, date(2026, 6, 1), "taxi", 400, "testtransit", transit, None, LATE_EVENING),
+    ]
+    assert all(row[-1] is not None for row in rows)
+    with connect(seeded_url) as conn:
+        assert conn.execute(
+            "SELECT user_id, message_id, item_no, description, amount FROM budget.transactions ORDER BY id"
+        ).fetchall() == [(1001, 77, 1, "testcoffee", Decimal("-12.5")), (1001, 77, 2, "taxi", -400)]
+
+
+def test_a_repeated_update_is_kept_once(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:
+    for _ in range(3):
+        webhook.handler(request(_text(1, "testcoffee testcash 25, taxi testcash 40")), None)
+    assert len(_typed(seeded_url)) == len(_entries(seeded_url)) == 2
+
+
+def test_a_wrong_entry_leaves_both_tables_empty(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:
+    webhook.handler(request(_text(1, "testcoffee testcash 25, taxi 40")), None)
+    assert _typed(seeded_url) == _entries(seeded_url) == []
+    assert telegram.sent()[-1]["text"].startswith("Nothing was saved.\n❌ Entry 2 “taxi 40”")
+
+
+@pytest.mark.parametrize("failing_call", [1, 2])
+def test_a_failed_write_leaves_nothing_in_either_table(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL, monkeypatch: pytest.MonkeyPatch, failing_call: int
+) -> None:
+    calls: list[int] = []
+    insert = transactions.insert_manual
+
+    async def broken(*args: Any, **kwargs: Any) -> int:
+        calls.append(1)
+        if len(calls) == failing_call:
+            raise RuntimeError("failed after the typed entry was written")
+        return await insert(*args, **kwargs)
+
+    update = _text(1, "testcoffee testcash 25, taxi testcash 40")
+    with monkeypatch.context() as patched:
+        patched.setattr("db.transactions.insert_manual", broken)
+        webhook.handler(request(update), None)
+    assert len(calls) == failing_call
+    assert _typed(seeded_url) == _entries(seeded_url) == []
+
+    webhook.handler(request(update), None)
+    assert len(_typed(seeded_url)) == len(_entries(seeded_url)) == 2
+
+
+def test_every_edit_is_kept_in_its_order(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:
+    webhook.handler(request(_text(1, "testcoffee testcash 25, taxi testcash 40", message_id=77)), None)
+    typed = _typed(seeded_url)
+    coffee, taxi = _ids(seeded_url)
+
+    _click(2, f"cat_one:{taxi}:{CATEGORY_RESTAURANTS}:{coffee},{taxi}:")
+    _answer(3, f"Please write the new name as a reply to this message.\n[ID: {taxi}]", " Night Taxi ")
+    _answer(4, f"Please write the new amount as a reply to this message.\n[ID_SUM: {taxi}]", " 41,50 ")
+    _click(5, f"cat_shop:{coffee}:{CATEGORY_SALARY}:{coffee},{taxi}:")
+    _click(6, f"delete_tx:{taxi}:{coffee},{taxi}:")
+
+    assert _actions(seeded_url) == [
+        (1001, 77, 2, "set_category", str(CATEGORY_RESTAURANTS)),
+        (1001, 77, 2, "set_name", "night taxi"),
+        (1001, 77, 2, "set_amount", "41,50"),
+        (1001, 77, 1, "set_category_shop", str(CATEGORY_SALARY)),
+        (1001, 77, 2, "delete", None),
+    ]
+    assert _entries(seeded_url) == [("testcoffee", 25, date(2026, 6, 2))]  # income now
+    assert _typed(seeded_url) == typed
+
+
+def test_an_amount_that_cannot_be_read_is_not_an_edit(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:
+    webhook.handler(request(_text(1, "testcoffee testcash 25")), None)
+    _answer(2, f"Please write the new amount as a reply to this message.\n[ID_SUM: {_ids(seeded_url)[0]}]", "a lot")
+    assert _actions(seeded_url) == []
+    assert _entries(seeded_url)[0][1] == -25
+
+
+def test_edits_of_rows_that_were_not_typed_or_are_gone_are_not_kept(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL
+) -> None:
+    """Older operations and statement purchases have no typed entry. They are edited as before."""
+    with connect(seeded_url) as conn:
+        conn.execute(
+            "INSERT INTO budget.transactions (user_id, amount, description, date) "
+            "VALUES (1001, -1, 'old', now()), (1001, -2, 'other', now())"
+        )
+    old, other = _ids(seeded_url)
+    gone = other + 1000
+
+    for tx_id, first_update in ((old, 10), (gone, 20)):
+        _click(first_update, f"cat_one:{tx_id}:{CATEGORY_RESTAURANTS}:{tx_id}:")
+        _click(first_update + 1, f"cat_shop:{tx_id}:{CATEGORY_RESTAURANTS}:{tx_id}:")
+        _answer(first_update + 2, f"Please write the new name as a reply to this message.\n[ID: {tx_id}]", "new")
+        _answer(first_update + 3, f"Please write the new amount as a reply to this message.\n[ID_SUM: {tx_id}]", "7")
+    assert [row[:2] for row in _entries(seeded_url)] == [("new", -7), ("other", -2)]
+    for number, tx_id in enumerate((old, gone)):
+        _click(30 + number, f"delete_tx:{tx_id}:{tx_id}:")
+
+    assert [row[:2] for row in _entries(seeded_url)] == [("other", -2)]
+    assert _actions(seeded_url) == []
+    assert not any("❌" in message["text"] for message in telegram.sent())
+
+
+def test_an_edit_that_cannot_be_kept_is_not_made(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("failed after the change in the ledger")
+
+    webhook.handler(request(_text(1, "testcoffee testcash 25")), None)
+    [tx_id] = _ids(seeded_url)
+    before = _entries(seeded_url)
+    monkeypatch.setattr("db.raw_bot.add_action", broken)
+
+    _click(2, f"cat_one:{tx_id}:{CATEGORY_SALARY}:{tx_id}:")
+    _click(3, f"cat_shop:{tx_id}:{CATEGORY_SALARY}:{tx_id}:")
+    _answer(4, f"Please write the new name as a reply to this message.\n[ID: {tx_id}]", "new")
+    _answer(5, f"Please write the new amount as a reply to this message.\n[ID_SUM: {tx_id}]", "7")
+    _click(6, f"delete_tx:{tx_id}:{tx_id}:")
+
+    assert _entries(seeded_url) == before
+    assert _actions(seeded_url) == []
+
+
+# --- Who may call, and the database ------------------------------------------------------
 
 @pytest.mark.parametrize("secret", ["", "wrong", "неверный"])
 def test_other_callers_are_rejected_before_anything_happens(

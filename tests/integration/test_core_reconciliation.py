@@ -8,7 +8,8 @@ either pending or from the "other" import source (Bit <-> card/bank statement). 
 (#17): a pending entry on a transit account ("paid with Bit") may be confirmed by a Bit line on
 any account. Among candidates: same account first, then the closest date, then the oldest row.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from itertools import count
 from typing import Any
 
 import psycopg
@@ -17,11 +18,12 @@ from psycopg import pq
 
 from db import transactions
 from bot.services.entry_checks import Entry
-from bot.services.expense import save_expense_item
+from bot.services.expense import TypedMessage, save_expense_item
 from tests.integration.conftest import CATEGORY_RESTAURANTS, Household
 from tests.integration.test_core_import import statement_line
 
 DAY = date(2026, 10, 10)
+MESSAGE_IDS = count(1)
 
 
 def _at(day: date, plus_days: int = 0) -> datetime:
@@ -32,8 +34,9 @@ async def _pending_manual_entry(
     db: psycopg.AsyncConnection, household: Household, *, account_id: int, amount: float = 50,
     comment: str | None = None, day: date = DAY,
 ) -> int:
+    message = TypedMessage(household.user_id, next(MESSAGE_IDS), "lunch card", datetime.now(timezone.utc))
     entry = Entry(1, "lunch", amount, account_id, "card", "card", comment, day)
-    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, household.user_id, db, "manual_text")
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, message, db, "manual_text")
     await db.commit()
     assert result["status"] == "pending"
     return result["id"]

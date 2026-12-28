@@ -2,10 +2,10 @@ import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 from bot.services.entry_checks import CheckedMessage, check_message
-from bot.services.expense import get_local_date, resolve_category_from_alias, save_expense_item
+from bot.services.expense import TypedMessage, get_local_date, resolve_category_from_alias, save_expense_item
 
 from bot.handlers.common import check_access
-from db import pool, transactions, updates
+from db import pool, raw_bot, transactions, updates
 from bot.texts import get_text
 
 logger = logging.getLogger(__name__)
@@ -46,7 +46,8 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
                 new_name = text.strip().lower()
                 
                 async with pool.connection() as conn:
-                    await transactions.rename(conn, tx_id, new_name)
+                    entry = await transactions.rename(conn, tx_id, new_name)
+                    await raw_bot.add_action(conn, entry, raw_bot.Action.SET_NAME, new_name)
                 
                 success_msg = f"✅ Название изменено на '{new_name}'" if lang == 'ru' else f"✅ Name changed to '{new_name}'"
                 await update.message.reply_text(success_msg)
@@ -61,7 +62,8 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
                     db_amount = -abs(new_amount)
                     
                     async with pool.connection() as conn:
-                        await transactions.set_amount(conn, tx_id, db_amount)
+                        entry = await transactions.set_amount(conn, tx_id, db_amount)
+                        await raw_bot.add_action(conn, entry, raw_bot.Action.SET_AMOUNT, text.strip())
                     
                     success_msg = f"✅ Сумма изменена на '{new_amount}'" if lang == 'ru' else f"✅ Amount changed to '{new_amount}'"
                     await update.message.reply_text(success_msg)
@@ -86,13 +88,14 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
         if not checked.entries:
             return
 
+        message = TypedMessage(user_id, update.message.message_id, text, update.message.date)
         responses = []
         inserted_ids = []
         total_amount = 0.0
 
         for entry in checked.entries:
             category_id = await resolve_category_from_alias(entry.item_name, conn)
-            save_res = await save_expense_item(entry, category_id, user_id, conn, 'manual_text')
+            save_res = await save_expense_item(entry, category_id, message, conn, 'manual_text')
             inserted_ids.append(str(save_res["id"]))
 
             db_amount = save_res["db_amount"]
