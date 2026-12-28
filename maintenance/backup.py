@@ -21,7 +21,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from bot.config import Config
-from maintenance import BOT_SCHEMAS, VERSION_TABLE, dump
+from maintenance import BOT_SCHEMAS, BOT_TABLES, dump
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -70,15 +70,17 @@ def _copy_to(keys: list[str]) -> int:
 
 
 def create_dump(conninfo: str) -> str:
-    """The bot's schemas and the migration version, as one plain-text script."""
+    """The bot's schemas and its tables in other schemas, as one plain-text script."""
     conninfo = make_conninfo(conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS)
     try:
         with psycopg.connect(conninfo) as conn:
             conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-            # pg_dump cannot take whole schemas and a single table in one run. Two runs see the same data.
+            # pg_dump cannot take whole schemas and single tables in one run. Two runs see the same data.
+            # A table that is not there yet is left out: the deploy updates this code before it migrates.
             snapshot = conn.execute("SELECT pg_export_snapshot()").fetchone()[0]
             schemas = [f"--schema={name}" for name in BOT_SCHEMAS]
-            return _pg_dump(conninfo, snapshot, *schemas) + _pg_dump(conninfo, snapshot, f"--table={VERSION_TABLE}")
+            tables = [f"--table={name}" for name in BOT_TABLES]
+            return _pg_dump(conninfo, snapshot, *schemas) + _pg_dump(conninfo, snapshot, *tables)
     except psycopg.Error as e:
         raise BackupError(f"{type(e).__name__} {e.sqlstate or ''}".strip()) from None
 

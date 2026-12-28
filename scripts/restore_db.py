@@ -1,7 +1,9 @@
-"""Loads a dump of the bot's data (schemas app and budget) into its database, then applies the migrations.
+"""Loads a dump of the bot's data into its database, then applies the migrations.
+
+The bot's data is the schemas app and budget and the tables raw.raw_bot and raw.raw_bot_actions.
 
 Works for a nightly copy from S3 (.sql.gz), a plain dump (.sql) and a custom-format one (.dump, needs pg_restore).
-The first use is the move from the old server to Neon. The statement tables raw_* are not touched.
+The first use is the move from the old server to Neon. The statement tables in the schema raw are not touched.
 
 Everything is one transaction. The row counts of every table and the sum of the operations are compared
 with the file; if anything differs, nothing changes. Existing bot data is replaced only with --replace.

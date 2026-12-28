@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
 from bot.db_migrate import build_database_url, migrate
-from maintenance import BOT_SCHEMAS, LEDGER, VERSION_TABLE
+from maintenance import BOT_SCHEMAS, BOT_SEQUENCES, BOT_TABLES, LEDGER, RAW_SCHEMA
 from maintenance.dump import Dump
 
 
@@ -55,19 +55,23 @@ def restore(conninfo: str, dump: Dump, *, replace: bool = False) -> Report:
 
 def has_bot_data(conn: psycopg.Connection) -> bool:
     row = conn.execute(
-        "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = ANY(%s)) OR to_regclass(%s) IS NOT NULL",
-        (list(BOT_SCHEMAS), VERSION_TABLE),
+        "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = ANY(%s)) "
+        "OR EXISTS (SELECT FROM unnest(%s::text[]) name WHERE to_regclass(name) IS NOT NULL)",
+        (list(BOT_SCHEMAS), list(BOT_TABLES)),
     ).fetchone()
     return row[0]
 
 
 def _drop_sql() -> sql.Composed:
+    """The schema raw stays, and without CASCADE nothing that is not the bot's can go with its tables."""
     drops = [sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE;").format(sql.Identifier(name)) for name in BOT_SCHEMAS]
-    drops.append(sql.SQL("DROP TABLE IF EXISTS {};").format(sql.Identifier(*VERSION_TABLE.split("."))))
+    tables = sql.SQL(", ").join(sql.Identifier(*name.split(".")) for name in BOT_TABLES)
+    drops.append(sql.SQL("DROP TABLE IF EXISTS {};").format(tables))
     return sql.Composed(drops)
 
 
 def _load(conn: psycopg.Connection, dump: Dump) -> None:
+    conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(RAW_SCHEMA)))
     for part in dump.parts:
         if isinstance(part, str):
             conn.execute(part)
@@ -80,8 +84,8 @@ def _load(conn: psycopg.Connection, dump: Dump) -> None:
 
 def _row_counts(conn: psycopg.Connection) -> dict[str, int]:
     tables = conn.execute(
-        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname = ANY(%s) OR schemaname || '.' || tablename = %s",
-        (list(BOT_SCHEMAS), VERSION_TABLE),
+        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname = ANY(%s) OR schemaname || '.' || tablename = ANY(%s)",
+        (list(BOT_SCHEMAS), list(BOT_TABLES)),
     ).fetchall()
     query = sql.SQL("SELECT count(*) FROM {}")
     return {
@@ -99,8 +103,8 @@ def _other_relations(conn: psycopg.Connection) -> set[str]:
     rows = conn.execute(
         "SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND n.nspname <> 'information_schema' "
-        "AND n.nspname !~ '^pg_' AND n.nspname <> ALL(%s) AND n.nspname || '.' || c.relname <> %s",
-        (list(BOT_SCHEMAS), VERSION_TABLE),
+        "AND n.nspname !~ '^pg_' AND n.nspname <> ALL(%s) AND n.nspname || '.' || c.relname <> ALL(%s)",
+        (list(BOT_SCHEMAS), [*BOT_TABLES, *BOT_SEQUENCES]),
     ).fetchall()
     return {name for (name,) in rows}
 

@@ -40,13 +40,17 @@ def test_image_includes_every_first_party_package() -> None:
     assert missing == []
 
 
-def test_backup_and_restore_know_every_schema_the_migrations_create() -> None:
-    """A schema missing there would not be in the nightly copies (app since 0004, #62)."""
+def test_backup_and_restore_know_everything_the_migrations_create() -> None:
+    """What is missing there would not be in the nightly copies (app since 0004, #62). The schema raw is
+    shared with the statement tables, so its tables are listed one by one (#115)."""
     import re
 
-    from maintenance import BOT_SCHEMAS
+    from maintenance import BOT_SCHEMAS, BOT_TABLES, RAW_SCHEMA
 
     migrations = "\n".join(p.read_text(encoding="utf-8") for p in (PROJECT_ROOT / "migrations" / "versions").glob("*.py"))
     created = set(re.findall(r"CREATE SCHEMA (?:IF NOT EXISTS )?(\w+)", migrations)) | {"budget"}
     assert "app" in created
-    assert created == set(BOT_SCHEMAS)
+    assert created == {*BOT_SCHEMAS, RAW_SCHEMA}
+    raw_tables = set(re.findall(rf"CREATE TABLE (?:IF NOT EXISTS )?({RAW_SCHEMA}\.\w+)", migrations))
+    assert "raw.raw_bot" in raw_tables
+    assert raw_tables == {name for name in BOT_TABLES if name.startswith(f"{RAW_SCHEMA}.")}

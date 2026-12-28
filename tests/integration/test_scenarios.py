@@ -2,7 +2,8 @@
 Replays every scenario in tests/fixtures/scenarios/ on a fresh database through the bot's
 own functions, then compares the ledger with the scenario's expected rows.
 
-- manual_entry      -> bot.services.expense.save_expense_item (as the bot does for typed entries)
+- manual_entry      -> check_message + save_expense_item on the typed text (as the bot does; only the
+                       category comes from the scenario)
 - statement_import  -> prepare_statement_batch + save_statement_rows (as the import handler does
                        after parsing; file parsing itself is covered by test_statement_fixtures.py)
 - stored_row        -> a plain INSERT, for rows left by older code
@@ -11,7 +12,8 @@ Rows are compared as a multiset on the fields listed in tests/scenario_loader.py
 so row order and database ids don't matter.
 """
 from collections import Counter
-from datetime import datetime, time
+from datetime import datetime, time, timezone
+from itertools import count
 from typing import Any
 
 import psycopg
@@ -19,11 +21,13 @@ import pytest
 import yaml
 
 from db import accounts, merchant_rules, transactions
-from bot.services.expense import save_expense_item
+from bot.services.entry_checks import check_message
+from bot.services.expense import TypedMessage, save_expense_item
 from bot.services.statement_batch import prepare_statement_batch
 from tests.scenario_loader import Household, Scenario, load_household, load_scenario, normalize_row, scenario_paths
 
 HOUSEHOLD = load_household()
+MESSAGE_IDS = count(1)
 
 
 async def _apply_household(db: psycopg.AsyncConnection, household: Household) -> None:
@@ -41,6 +45,8 @@ async def _apply_household(db: psycopg.AsyncConnection, household: Household) ->
         )
     await db.execute("SELECT setval('accounts_id_seq', (SELECT max(id) FROM accounts))")
     await db.execute("DELETE FROM account_aliases")
+    for key, account in household.accounts.items():
+        await db.execute("INSERT INTO account_aliases (name, account_id) VALUES (%s, %s)", (key, account["id"]))
     await db.execute("DELETE FROM app.merchant_rules")
     for alias, category in household.merchant_rules.items():
         await db.execute("INSERT INTO app.merchant_rules (pattern, category_id) VALUES (%s, %s)",
@@ -67,21 +73,20 @@ async def _run_step(db: psycopg.AsyncConnection, household: Household, kind: str
     user_id = household.users[step["user"]]
 
     if kind == "manual_entry":
-        item = {
-            "item_name": step["item"],
-            "amount": step["amount"],
-            "account_id": household.accounts[step["account"]]["id"],
-            "category_id": household.categories[step["category"]],
-            "comment": step.get("comment"),
-            "date": step["date"].isoformat(),
-        }
-        result = await save_expense_item(item, user_id, "en", db, "manual_text")
+        # The account's key is its word (_apply_household).
+        text = f"{step['item']} {step['account']} {step['amount']} {step.get('comment', '')}"
+        checked = await check_message(text, user_id, db, step["date"])
+        expect = step.get("expect", "")
+        if expect.startswith("error:"):
+            assert [error.reason.value for error in checked.errors] == [expect.removeprefix("error:")]
+            return
+        assert not checked.errors, checked.errors
+        [entry] = checked.entries
+        message = TypedMessage(user_id, next(MESSAGE_IDS), text, datetime.now(timezone.utc))
+        result = await save_expense_item(entry, household.categories[step["category"]], message, db, "manual_text")
         await db.commit()
-        expect = step.get("expect")
-        if expect and expect.startswith("error:"):
-            assert result.get("error") == expect.removeprefix("error:"), result
-        elif expect:
-            assert result.get("status") == expect, result
+        if expect:
+            assert result["status"] == expect, result
 
     elif kind == "statement_import":
         lines = [_statement_line(household, line) for line in step["lines"]]
