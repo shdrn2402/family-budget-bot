@@ -21,7 +21,8 @@ from ingestion import handler as copy_handler
 from ingestion import load
 from tests.integration.conftest import connect
 
-FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "statements"
+ROOT = Path(__file__).resolve().parent.parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "statements"
 BUCKET = "test-landing"
 BIT_COPY = "anonymized/source=bit/bit_transactions_2026.parquet"
 STATEMENTS = [
@@ -76,7 +77,7 @@ def _load_bit(client: Any, *amounts: str) -> None:
 
 
 def _amounts(conn: psycopg.Connection) -> list[Decimal]:
-    return [amount for (amount,) in conn.execute("SELECT amount FROM raw_bit ORDER BY row_number")]
+    return [amount for (amount,) in conn.execute("SELECT amount FROM raw.raw_bit ORDER BY file_name, row_number")]
 
 
 @pytest.mark.parametrize(("source", "file_name", "name"), STATEMENTS)
@@ -91,20 +92,46 @@ def test_every_row_and_value_of_the_copy_is_loaded(
         assert expected["card_owner"].null_count == expected.num_rows
         expected = expected.drop_columns("card_owner")
     columns = ", ".join(expected.column_names)
-    loaded = conn.execute(f"SELECT {columns} FROM raw_{source} ORDER BY row_number").fetchall()
+    loaded = conn.execute(f"SELECT {columns} FROM raw.raw_{source} ORDER BY row_number").fetchall()
     assert loaded == [tuple(row.values()) for row in expected.to_pylist()]
-    assert {file for (file,) in conn.execute(f"SELECT file_name FROM raw_{source}")} == {name}
-    assert conn.execute(f"SELECT count(*) FROM raw_{source} WHERE ingested_at IS NULL").fetchone() == (0,)
+    assert {file for (file,) in conn.execute(f"SELECT file_name FROM raw.raw_{source}")} == {name}
+    assert conn.execute(f"SELECT count(*) FROM raw.raw_{source} WHERE ingested_at IS NULL").fetchone() == (0,)
+
+
+def test_the_tables_are_in_the_schema_raw_and_nothing_is_in_public(s3: Any, conn: psycopg.Connection) -> None:
+    _load_bit(s3, "5")
+    tables = conn.execute(
+        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+    ).fetchall()
+    assert sorted(tables) == [("raw", "raw_bit"), ("raw", "raw_isracard"), ("raw", "raw_leumi")]
+
+
+def test_tables_that_are_already_in_raw_keep_their_rows(s3: Any, conn: psycopg.Connection) -> None:
+    """As in production: made in public by an older version, then moved by hand."""
+    conn.execute((ROOT / "ingestion" / "create_tables.sql").read_text(encoding="utf-8").replace("raw.", "public."))
+    conn.execute(
+        "INSERT INTO public.raw_bit (file_name, row_number, date, status, description, amount, payment_method, "
+        "direction, counterparty, parser_version) VALUES ('other', 1, now(), 's', 'd', 7, 'p', 'd', 'c', '1')"
+    )
+    for table in ("raw_isracard", "raw_leumi", "raw_bit"):
+        conn.execute(f"ALTER TABLE public.{table} SET SCHEMA raw")
+    kept = "SELECT ctid::text, xmin::text, * FROM raw.raw_bit WHERE file_name = 'other'"
+    before = conn.execute(kept).fetchall()
+
+    _load_bit(s3, "5")
+
+    assert conn.execute(kept).fetchall() == before
+    assert _amounts(conn) == [Decimal("5"), Decimal("7")]
 
 
 def test_a_replaced_file_replaces_only_its_own_rows(s3: Any, conn: psycopg.Connection) -> None:
     _load_bit(s3, "1", "2", "3")
     conn.execute(
-        "INSERT INTO raw_bit SELECT 'other', row_number, date, status, description, amount, fee, payment_method,"
-        " direction, counterparty, statement_period_start, statement_period_end, parser_version FROM raw_bit"
+        "INSERT INTO raw.raw_bit SELECT 'other', row_number, date, status, description, amount, fee, payment_method,"
+        " direction, counterparty, statement_period_start, statement_period_end, parser_version FROM raw.raw_bit"
     )
     _load_bit(s3, "4.35", "5")
-    counts = dict(conn.execute("SELECT file_name, count(*) FROM raw_bit GROUP BY file_name").fetchall())
+    counts = dict(conn.execute("SELECT file_name, count(*) FROM raw.raw_bit GROUP BY file_name").fetchall())
     assert counts == {"bit_transactions_2026": 2, "other": 3}
 
 
