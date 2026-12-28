@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from maintenance import BOT_SCHEMAS, LEDGER, VERSION_TABLE
+from maintenance import BOT_SCHEMAS, BOT_SEQUENCES, BOT_TABLES, LEDGER, RAW_SCHEMA
 
 COPY_START = re.compile(r"COPY (\S+) \((.+)\) FROM stdin;")
 OBJECT_HEADER = re.compile(r"-- (?:Data for )?Name: (.+); Type: (.+); Schema: (.+); Owner:.*")
@@ -14,6 +14,8 @@ OBJECT_HEADER = re.compile(r"-- (?:Data for )?Name: (.+); Type: (.+); Schema: (.
 PSQL_GUARD = re.compile(r"\\(?:un)?restrict\b")
 # The old server's roles do not exist in Neon; everything belongs to the role that restores.
 OWNERSHIP = re.compile(r"(?:ALTER .+ OWNER TO|GRANT|REVOKE|ALTER DEFAULT PRIVILEGES) .*;")
+# The restore makes the shared schema itself: it may be there already, with the statement tables.
+CREATE_RAW_SCHEMA = f"CREATE SCHEMA {RAW_SCHEMA};"
 
 
 class DumpError(ValueError):
@@ -68,7 +70,7 @@ def parse(text: str) -> Dump:
         if header := OBJECT_HEADER.fullmatch(line):
             _check_object(*header.groups())
         finished = finished or line == "-- PostgreSQL database dump complete"
-        if PSQL_GUARD.match(line) or OWNERSHIP.fullmatch(line):
+        if PSQL_GUARD.match(line) or OWNERSHIP.fullmatch(line) or line == CREATE_RAW_SCHEMA:
             continue
         if line.startswith("\\"):
             raise DumpError("The dump has a psql command that is not supported")
@@ -86,8 +88,8 @@ def parse(text: str) -> Dump:
 def _check_object(name: str, kind: str, schema: str) -> None:
     if schema in BOT_SCHEMAS:
         return
-    if schema == "public" and name.split()[0] == VERSION_TABLE.removeprefix("public."):
+    if f"{schema}.{name.split()[0]}" in BOT_TABLES + BOT_SEQUENCES:
         return
-    if schema == "-" and kind == "SCHEMA" and name in BOT_SCHEMAS:
+    if schema == "-" and kind == "SCHEMA" and name in (*BOT_SCHEMAS, RAW_SCHEMA):
         return
     raise DumpError(f"The dump has more than the bot's data: {kind} {name}, schema {schema}")
