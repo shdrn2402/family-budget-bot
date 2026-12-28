@@ -1,8 +1,10 @@
--- The anonymized statement copies as they are, one table per bank. dbt builds everything else.
+-- The anonymized statement copies as they are, one table per bank in the schema raw. dbt builds everything else.
 -- Columns have the names from the Parquet copy. ingested_at is when the row was loaded.
 -- row_number is the row's place in the file. The same operation can be in several files.
 
-CREATE TABLE IF NOT EXISTS raw_isracard
+CREATE SCHEMA IF NOT EXISTS raw;
+
+CREATE TABLE IF NOT EXISTS raw.raw_isracard
 (
     file_name text NOT NULL,
     row_number integer NOT NULL,
@@ -27,7 +29,7 @@ CREATE TABLE IF NOT EXISTS raw_isracard
     PRIMARY KEY (file_name, row_number)
 );
 
-CREATE TABLE IF NOT EXISTS raw_leumi
+CREATE TABLE IF NOT EXISTS raw.raw_leumi
 (
     file_name text NOT NULL,
     row_number integer NOT NULL,
@@ -47,7 +49,7 @@ CREATE TABLE IF NOT EXISTS raw_leumi
     PRIMARY KEY (file_name, row_number)
 );
 
-CREATE TABLE IF NOT EXISTS raw_bit
+CREATE TABLE IF NOT EXISTS raw.raw_bit
 (
     file_name text NOT NULL,
     row_number integer NOT NULL,

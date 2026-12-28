@@ -82,7 +82,7 @@ def neon(create_database: Callable[[], URL], monkeypatch: pytest.MonkeyPatch) ->
     with connect(url) as conn:
         conn.execute((ROOT / "ingestion" / "create_tables.sql").read_bytes())
         conn.execute(
-            "INSERT INTO raw_bit (file_name, row_number, date, status, description, amount, payment_method, direction, "
+            "INSERT INTO raw.raw_bit (file_name, row_number, date, status, description, amount, payment_method, direction, "
             "counterparty, parser_version) SELECT 'f', n, now(), 's', 'd', n, 'p', 'd', 'c', '1' FROM generate_series(1, 7) n"
         )
     monkeypatch.setattr(Config, "NEON_DATABASE_URL", _conninfo(url))
@@ -113,7 +113,7 @@ def _raw_state(url: URL) -> list[Any]:
     """Contents, physical place and structure: any write to the statement tables would show."""
     with connect(url) as conn:
         return [
-            conn.execute("SELECT ctid::text, xmin::text, * FROM raw_bit ORDER BY row_number").fetchall(),
+            conn.execute("SELECT ctid::text, xmin::text, * FROM raw.raw_bit ORDER BY row_number").fetchall(),
             conn.execute(
                 "SELECT oid, relname, relfilenode FROM pg_class WHERE relname LIKE 'raw%' ORDER BY relname"
             ).fetchall(),
