@@ -16,6 +16,7 @@ import pytest
 from psycopg import pq
 
 from db import transactions
+from bot.services.entry_checks import Entry
 from bot.services.expense import save_expense_item
 from tests.integration.conftest import CATEGORY_RESTAURANTS, Household
 from tests.integration.test_core_import import statement_line
@@ -31,9 +32,8 @@ async def _pending_manual_entry(
     db: psycopg.AsyncConnection, household: Household, *, account_id: int, amount: float = 50,
     comment: str | None = None, day: date = DAY,
 ) -> int:
-    item = {"item_name": "lunch", "amount": amount, "account_id": account_id,
-            "category_id": CATEGORY_RESTAURANTS, "comment": comment, "date": day.isoformat()}
-    result = await save_expense_item(item, household.user_id, "en", db, "manual_text")
+    entry = Entry(1, "lunch", amount, account_id, "card", "card", comment, day)
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, household.user_id, db, "manual_text")
     await db.commit()
     assert result["status"] == "pending"
     return result["id"]

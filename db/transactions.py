@@ -79,7 +79,7 @@ async def insert_manual(
     amount: Amount,
     description: str,
     comment: str | None,
-    day: str,
+    day: date,
     source_type: str,
     status: str,
 ) -> int:

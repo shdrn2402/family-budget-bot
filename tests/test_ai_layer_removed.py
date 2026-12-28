@@ -1,10 +1,9 @@
 """
 The AI layer (Gemini text parsing, voice transcription, NL2SQL) is removed (#20).
-Text the fast parser can't read gets a format hint; voice messages get a "send text" reply.
+Voice messages get a "send text" reply; for text that can't be read see test_entry_checks.py.
 """
 import importlib
 from pathlib import Path
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -40,7 +39,7 @@ def test_texts_for_removed_features_are_gone() -> None:
     removed = {"llm_failed", "transcribing_voice", "heard_voice", "echo_reply", "start_greeting",
                "category_updated", "db_error_alert", "manual_bank_entry_denied", "alias_added",
                "analytics_analyzing", "analytics_translation_error", "analytics_unsafe_query",
-               "analytics_general_error"}
+               "analytics_general_error", "parse_error", "item_parse_error", "account_not_found"}
     for lang, messages in MESSAGES.items():
         assert removed.isdisjoint(messages), lang
 
@@ -78,26 +77,3 @@ async def test_voice_message_from_a_stranger_is_ignored() -> None:
         await voice_message_handler(update, MagicMock())
 
     update.message.reply_text.assert_not_called()
-
-
-async def test_unparseable_text_gets_a_format_hint_and_nothing_is_saved() -> None:
-    from bot.handlers.expense import expense_message_handler
-
-    update = _update()
-    update.message.text = "lonely, coffee nosuchaccount 5"
-    update.message.date = datetime.now(timezone.utc)
-    errors = [
-        {"original": "lonely", "error": "not_enough_words"},
-        {"original": "coffee nosuchaccount 5", "error": "unknown_account", "account_alias": "nosuchaccount"},
-    ]
-    with patch("bot.handlers.expense.check_access", new_callable=AsyncMock, return_value=True), \
-         patch("bot.handlers.expense.process_expense_text", new_callable=AsyncMock, return_value=errors), \
-         patch("bot.handlers.expense.save_expense_item", new_callable=AsyncMock) as mock_save:
-        await expense_message_handler(update, MagicMock())
-
-    mock_save.assert_not_called()
-    update.message.reply_text.assert_called_once()
-    reply: str = update.message.reply_text.call_args.args[0]
-    assert get_text("item_parse_error", "en", original="lonely") in reply
-    assert get_text("account_not_found", "en", alias="nosuchaccount", original="coffee nosuchaccount 5") in reply
-    assert reply.endswith(get_text("parse_error", "en"))

@@ -1,13 +1,25 @@
 import logging
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
-from bot.services.expense import get_local_date, process_expense_text, save_expense_item
+from bot.services.entry_checks import CheckedMessage, check_message
+from bot.services.expense import get_local_date, resolve_category_from_alias, save_expense_item
 
 from bot.handlers.common import check_access
 from db import pool, transactions, updates
 from bot.texts import get_text
 
 logger = logging.getLogger(__name__)
+
+def _rejection(checked: CheckedMessage, lang: str | None) -> str:
+    """Says what is wrong with each wrong entry. Nothing of the message was saved."""
+    lines = [get_text("entries_rejected", lang)]
+    for error in checked.errors:
+        reason = get_text(error.reason.value, lang, account=error.account)
+        key = "entry_rejected" if checked.count > 1 else "single_entry_rejected"
+        lines.append(get_text(key, lang, number=str(error.number), original=error.original, reason=reason))
+    lines.append(get_text("entries_rejected_resend", lang))
+    return "\n".join(lines)
+
 
 async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
@@ -67,54 +79,27 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
             logger.info("Ignored a repeated update")
             return
 
-        parsed_items = await process_expense_text(text, user_id, conn, sent_on)
-
-        if not parsed_items:
+        checked = await check_message(text, user_id, conn, sent_on)
+        if checked.errors:
+            await update.message.reply_text(_rejection(checked, lang))
             return
-
-        parse_errors = [item for item in parsed_items if 'error' in item]
-        if parse_errors:
-            # Nothing is saved; say what couldn't be read and how to write it.
-            lines = []
-            for item in parse_errors:
-                original = item.get('original', text)
-                if item['error'] == 'unknown_account':
-                    lines.append(get_text("account_not_found", lang, alias=item.get('account_alias', ''),
-                                          original=original))
-                else:
-                    lines.append(get_text("item_parse_error", lang, original=original))
-            await update.message.reply_text("\n".join(lines) + "\n\n" + get_text("parse_error", lang))
+        if not checked.entries:
             return
 
         responses = []
         inserted_ids = []
         total_amount = 0.0
 
-        for item in parsed_items:
-            save_res = await save_expense_item(item, user_id, lang, conn, 'manual_text')
-            
-            if "error" in save_res:
-                if save_res["error"] == "account_not_found":
-                    responses.append(f"❌ Account not found for '{item.get('original', text)}'")
-                elif save_res["error"] == "card_limit_exceeded":
-                    responses.append(
-                        "⚠️ Траты по картам свыше 150 ₪ вносятся только через загрузку выписки." if lang == 'ru'
-                        else "⚠️ Manual entry for bank cards over 150 is restricted. Please use bank statements."
-                    )
-                else:
-                    responses.append(f"❌ Error: {save_res['error']} for '{item.get('original', text)}'")
-                continue
-                
-            if save_res.get("id"):
-                inserted_ids.append(str(save_res["id"]))
-                
+        for entry in checked.entries:
+            category_id = await resolve_category_from_alias(entry.item_name, conn)
+            save_res = await save_expense_item(entry, category_id, user_id, conn, 'manual_text')
+            inserted_ids.append(str(save_res["id"]))
+
             db_amount = save_res["db_amount"]
             status = save_res["status"]
-            
-            comment = item.get('comment')
-            item_name = item.get('item_name', '')
-            category_id = item.get('category_id')
-            
+            comment = entry.comment
+            item_name = entry.item_name
+
             comment_text = f" ({comment})" if comment else ""
             formatted_amount = f"{db_amount:+.2f} ₪"
             
@@ -131,19 +116,12 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
             total_amount += db_amount
 
     # The block above has committed, so the entries are saved before we say so.
-    if responses:
-        from telegram import InlineKeyboardMarkup, InlineKeyboardButton
-        
-        reply_text = "\n".join(responses)
-        if len(inserted_ids) > 1:
-            total_label = "Итого:" if lang == 'ru' else "Total:"
-            reply_text += f"\n\n<b>{total_label}</b> {total_amount:+.2f} ₪"
+    reply_text = "\n".join(responses)
+    if len(inserted_ids) > 1:
+        total_label = "Итого:" if lang == 'ru' else "Total:"
+        reply_text += f"\n\n<b>{total_label}</b> {total_amount:+.2f} ₪"
 
-        if inserted_ids:
-            keyboard = [
-                [InlineKeyboardButton(get_text("edit_records_button", lang), callback_data=f"edit_main:{','.join(inserted_ids)}")]
-            ]
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            await update.message.reply_text(reply_text, reply_markup=reply_markup, parse_mode='HTML')
-        else:
-            await update.message.reply_text(reply_text, parse_mode='HTML')
+    keyboard = [
+        [InlineKeyboardButton(get_text("edit_records_button", lang), callback_data=f"edit_main:{','.join(inserted_ids)}")]
+    ]
+    await update.message.reply_text(reply_text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
