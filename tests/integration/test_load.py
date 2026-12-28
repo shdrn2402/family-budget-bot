@@ -62,13 +62,13 @@ def _event(key: str) -> dict[str, Any]:
     return {"Records": [{"s3": {"bucket": {"name": BUCKET}, "object": {"key": quote_plus(key, safe="/")}}}]}
 
 
-def _load_statement(client: Any, source: str, file_name: str, data: bytes) -> None:
+def _load_statement(client: Any, source: str, file_name: str, data: bytes) -> dict[str, int]:
     """Both functions in a row, as in AWS."""
     raw_key = f"source={source}/{file_name}"
     client.put_object(Bucket=BUCKET, Key=raw_key, Body=data)
     copy_handler.handler(_event(raw_key), None)
     [copy] = client.list_objects_v2(Bucket=BUCKET, Prefix=f"anonymized/source={source}/")["Contents"]
-    load.handler(_event(copy["Key"]), None)
+    return load.handler(_event(copy["Key"]), None)
 
 
 def _load_bit(client: Any, *amounts: str) -> None:
@@ -84,10 +84,11 @@ def _amounts(conn: psycopg.Connection) -> list[Decimal]:
 def test_every_row_and_value_of_the_copy_is_loaded(
     s3: Any, conn: psycopg.Connection, source: str, file_name: str, name: str
 ) -> None:
-    _load_statement(s3, source, file_name, (FIXTURES / source / file_name).read_bytes())
+    result = _load_statement(s3, source, file_name, (FIXTURES / source / file_name).read_bytes())
 
     body = s3.get_object(Bucket=BUCKET, Key=f"anonymized/source={source}/{name}.parquet")["Body"].read()
     expected = pq.read_table(io.BytesIO(body))
+    assert result == {f"anonymized/source={source}/{name}.parquet": expected.num_rows}
     if source != "isracard":
         assert expected["card_owner"].null_count == expected.num_rows
         expected = expected.drop_columns("card_owner")
@@ -178,4 +179,4 @@ def test_connection_details_stay_out_of_the_error(monkeypatch: pytest.MonkeyPatc
 
 def test_other_objects_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
-    load.handler(_event("source=bit/bit_transactions_2026.csv"), None)
+    assert load.handler(_event("source=bit/bit_transactions_2026.csv"), None) == {}
