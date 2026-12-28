@@ -19,6 +19,7 @@ from ingestion.copy import EmptyStatementError, build_copy_key, to_parquet
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+SENDER_METADATA = "sender-id"  # who sent the file to the bot; the same name is in bot/config.py
 RAW_KEY = re.compile(r"source=(bit|isracard|leumi)/([^/]+)")
 
 
@@ -44,7 +45,10 @@ def process(bucket: str, key: str) -> None:
         return
     source, file_name = match[1], match[2]
     owners = parse_card_owners(os.environ["CARD_OWNERS"])
-    data = get_client().get_object(Bucket=bucket, Key=key)["Body"].read()
+    raw = get_client().get_object(Bucket=bucket, Key=key)
+    data = raw["Body"].read()
+    # A file from the computer has no sender.
+    metadata = {name: value for name, value in raw["Metadata"].items() if name == SENDER_METADATA}
     try:
         copy = anonymize(source, file_name, data, owners)
         body = to_parquet(copy)
@@ -55,7 +59,7 @@ def process(bucket: str, key: str) -> None:
         logger.error("No copy written for %s", _safe_name(source, file_name))
         raise UnreadableStatementError(type(e).__name__) from None
     copy_key = build_copy_key(source, copy.name)
-    get_client().put_object(Bucket=bucket, Key=copy_key, Body=body)
+    get_client().put_object(Bucket=bucket, Key=copy_key, Body=body, Metadata=metadata)
     logger.info("Wrote %s: %d rows", copy_key, len(copy.statement.rows))
 
 

@@ -388,7 +388,8 @@ def test_a_statement_goes_from_the_chat_to_s3(
 
         [stored] = client.list_objects_v2(Bucket=BUCKET)["Contents"]
         assert stored["Key"] == "source=leumi/FibiSave_2026_06.xls"
-        assert client.get_object(Bucket=BUCKET, Key=stored["Key"])["Body"].read() == b"statement bytes"
+        saved = client.get_object(Bucket=BUCKET, Key=stored["Key"])
+        assert (saved["Body"].read(), saved["Metadata"]) == (b"statement bytes", {"sender-id": "1001"})
     assert "FibiSave_2026_06.xls" in telegram.sent("editMessageText")[-1]["text"]
 
 
