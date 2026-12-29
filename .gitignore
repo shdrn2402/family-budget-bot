@@ -44,6 +44,11 @@ logs/
 temp_imports/
 bot/temp_plots/
 
+# dbt (generated)
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+
 # Working Documents (not for repo)
 docs/history/
 docs/audit/

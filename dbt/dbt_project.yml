@@ -1,0 +1,19 @@
+name: budget
+version: "1.0.0"
+profile: budget
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  budget:
+    staging:
+      +schema: staging
+
+vars:
+  # Models use data from this date on: earlier not all sources have statements.
+  start_date: '2025-12-01'
