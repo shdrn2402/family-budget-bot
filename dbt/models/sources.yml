@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Bank statements loaded from S3 by the load function (ingestion/load.py).
+    schema: raw
+    tables:
+      - name: raw_isracard
+        description: One row per line of an Isracard statement, all cards together.

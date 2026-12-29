@@ -1,0 +1,14 @@
+budget:
+  target: default
+  outputs:
+    default:
+      type: postgres
+      host: "{{ env_var('DB_HOST') }}"
+      port: "{{ env_var('DB_PORT', '5432') | as_number }}"
+      dbname: "{{ env_var('DB_NAME') }}"
+      user: "{{ env_var('DB_USER') }}"
+      password: "{{ env_var('DB_PASSWORD') }}"
+      sslmode: require
+      # For models without their own schema; the others go to the schema they name.
+      schema: staging
+      threads: 1

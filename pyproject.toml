@@ -42,6 +42,11 @@ maintenance-lambda = [
     "psycopg[binary]>=3.3.4",
     "python-dotenv>=1.2.2",
 ]
+# dbt models in dbt/. Not in the bot, the functions or CI: install with `uv sync --group dbt`.
+dbt = [
+    "dbt-core>=1.12.8",
+    "dbt-postgres>=1.11.0",
+]
 dev = [
     {include-group = "ingestion"},
     "moto[s3]>=5.1",
