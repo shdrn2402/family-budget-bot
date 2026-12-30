@@ -15,6 +15,7 @@ import pytest
 from moto import mock_aws
 
 from budget_core.parsers import bit, isracard, leumi
+from bot.config import SENDER_METADATA
 from ingestion import handler
 from ingestion.anonymize import UnknownCardError
 from ingestion.copy import EmptyStatementError
@@ -103,6 +104,19 @@ def test_a_replaced_statement_replaces_its_copy(s3: Any) -> None:
     before = _table(s3, copy_key).num_rows
     _run(s3, key, b"Date,Status,Amount\n01.06.26,Done,5\n")
     assert (before > 1, _table(s3, copy_key).num_rows) == (True, 1)
+
+
+@pytest.mark.parametrize(("metadata", "copied"), [
+    ({"sender-id": "1002", "origin": "chat"}, {"sender-id": "1002"}),
+    ({}, {}),  # from the computer
+])
+def test_the_copy_keeps_who_sent_the_file(s3: Any, metadata: dict[str, str], copied: dict[str, str]) -> None:
+    key = f"source={BIT}"
+    s3.put_object(Bucket=BUCKET, Key=key, Body=(FIXTURES / BIT).read_bytes(), Metadata=metadata)
+    handler.handler(_event(key), None)
+    copy = s3.head_object(Bucket=BUCKET, Key="anonymized/source=bit/bit_transactions_2026.parquet")
+    assert copy["Metadata"] == copied
+    assert handler.SENDER_METADATA == SENDER_METADATA  # the packages do not share the name
 
 
 def test_an_unknown_card_leaves_no_copy_and_no_number_in_the_logs(s3: Any, caplog: pytest.LogCaptureFixture) -> None:

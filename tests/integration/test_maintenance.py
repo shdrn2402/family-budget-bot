@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import psycopg
 import pytest
 from moto import mock_aws
 from sqlalchemy.engine import URL
@@ -53,6 +54,21 @@ def _conninfo(url: URL) -> str:
     return url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
+def _fill_raw_bot(url: URL) -> None:
+    with connect(url) as conn:
+        conn.execute(
+            "INSERT INTO raw.raw_bot (user_id, message_id, item_no, raw_text, expense_date, item_name, amount, account, "
+            "account_id, comment, sent_at) SELECT 1001, 10, n, %s, '2026-06-01', 'item ' || n, n + 0.35, 'Нал', 1, "
+            "CASE WHEN n > 1 THEN 'note' END, '2026-06-01 22:30+00' FROM generate_series(1, 3) n",
+            (COMMENT,),
+        )
+        conn.execute(
+            "INSERT INTO raw.raw_bot_actions (user_id, message_id, item_no, action, value) "
+            "VALUES (1001, 10, 1, 'set_name', %s), (1001, 10, 1, 'delete', NULL)",
+            (COMMENT,),
+        )
+
+
 def _fill(url: URL) -> None:
     with connect(url) as conn:
         conn.execute("INSERT INTO budget.users (id, name) VALUES (1001, 'Test User')")
@@ -77,13 +93,21 @@ def source(create_database: Callable[[], URL]) -> URL:
 
 @pytest.fixture
 def neon(create_database: Callable[[], URL], monkeypatch: pytest.MonkeyPatch) -> URL:
-    """The target with loaded statements."""
+    """The target with loaded statements in the schema raw."""
     url = create_database()
     with connect(url) as conn:
         conn.execute((ROOT / "ingestion" / "create_tables.sql").read_bytes())
         conn.execute(
-            "INSERT INTO raw_bit (file_name, row_number, date, status, description, amount, payment_method, direction, "
+            "INSERT INTO raw.raw_bit (file_name, row_number, date, status, description, amount, payment_method, direction, "
             "counterparty, parser_version) SELECT 'f', n, now(), 's', 'd', n, 'p', 'd', 'c', '1' FROM generate_series(1, 7) n"
+        )
+        conn.execute(
+            "INSERT INTO raw.raw_leumi (file_name, row_number, date, description, parser_version) "
+            "SELECT 'f', n, now(), 'd', '1' FROM generate_series(1, 4) n"
+        )
+        conn.execute(
+            "INSERT INTO raw.raw_isracard (file_name, row_number, section, merchant, card_owner, parser_version) "
+            "SELECT 'f', n, 's', 'm', 'o', '1' FROM generate_series(1, 5) n"
         )
     monkeypatch.setattr(Config, "NEON_DATABASE_URL", _conninfo(url))
     monkeypatch.setattr(Config, "LANDING_BUCKET", BUCKET)
@@ -105,6 +129,8 @@ def _bot_data(url: URL) -> dict[str, Any]:
             "categories": conn.execute("SELECT id, parent_id, name FROM budget.categories ORDER BY id").fetchall(),
             "accounts": conn.execute("SELECT * FROM budget.accounts ORDER BY id").fetchall(),
             "revision": conn.execute("SELECT version_num FROM alembic_version").fetchall(),
+            "raw_bot": conn.execute("SELECT * FROM raw.raw_bot ORDER BY message_id, item_no").fetchall(),
+            "raw_bot_actions": conn.execute("SELECT * FROM raw.raw_bot_actions ORDER BY id").fetchall(),
             "schema": schema,
         }
 
@@ -113,10 +139,12 @@ def _raw_state(url: URL) -> list[Any]:
     """Contents, physical place and structure: any write to the statement tables would show."""
     with connect(url) as conn:
         return [
-            conn.execute("SELECT ctid::text, xmin::text, * FROM raw_bit ORDER BY row_number").fetchall(),
+            conn.execute("SELECT ctid::text, xmin::text, * FROM raw.raw_bit ORDER BY row_number").fetchall(),
             conn.execute(
-                "SELECT oid, relname, relfilenode FROM pg_class WHERE relname LIKE 'raw%' ORDER BY relname"
+                "SELECT oid, relname, relfilenode FROM pg_class WHERE relname ~ '^raw_(isracard|leumi|bit)' ORDER BY relname"
             ).fetchall(),
+            conn.execute("SELECT ctid::text, xmin::text, * FROM raw.raw_leumi ORDER BY row_number").fetchall(),
+            conn.execute("SELECT ctid::text, xmin::text, * FROM raw.raw_isracard ORDER BY row_number").fetchall(),
         ]
 
 
@@ -124,7 +152,7 @@ def _is_empty(url: URL) -> bool:
     with connect(url) as conn:
         return conn.execute(
             "SELECT NOT EXISTS (SELECT FROM pg_namespace WHERE nspname IN ('app', 'budget')) "
-            "AND to_regclass('public.alembic_version') IS NULL"
+            "AND to_regclass('public.alembic_version') IS NULL AND to_regclass('raw.raw_bot') IS NULL"
         ).fetchone()[0]
 
 
@@ -151,6 +179,7 @@ def test_the_bots_data_moves_next_to_the_statements(source: URL, neon: URL) -> N
     run_migrations(source, max_retries=1)  # the target is at the latest revision already
     assert _bot_data(neon) == _bot_data(source)
     assert _bot_data(neon)["revision"] == [(head_revision(),)]
+    assert _bot_data(neon)["raw_bot"] == []
     assert _raw_state(neon) == raw
     with connect(neon) as conn:  # new rows continue after the moved ones
         new_id = conn.execute(
@@ -165,6 +194,7 @@ def test_existing_data_is_replaced_only_when_asked(source: URL, neon: URL) -> No
     restore(_conninfo(neon), script)
     with connect(neon) as conn:
         conn.execute("UPDATE budget.transactions SET description = 'written later'")
+    _fill_raw_bot(neon)
     before = _bot_data(neon)
 
     with pytest.raises(RestoreError, match="already has"):
@@ -173,6 +203,7 @@ def test_existing_data_is_replaced_only_when_asked(source: URL, neon: URL) -> No
 
     restore(_conninfo(neon), script, replace=True)
     assert _bot_data(neon)["transactions"][0][5] != "written later"
+    assert _bot_data(neon)["raw_bot"] == []  # the file is older than these tables
     assert _raw_state(neon) == raw
 
 
@@ -205,14 +236,38 @@ def test_a_view_that_would_vanish_stops_the_replacement(source: URL, neon: URL) 
         assert conn.execute("SELECT * FROM public.report").fetchone() is not None
 
 
+def test_a_view_on_the_typed_entries_stops_the_replacement(source: URL, neon: URL) -> None:
+    script = dump.parse(_server_dump(source))
+    restore(_conninfo(neon), script)
+    _fill_raw_bot(neon)
+    before = _bot_data(neon)
+    with connect(neon) as conn:
+        conn.execute("CREATE VIEW public.report AS SELECT count(*) FROM raw.raw_bot")
+    with pytest.raises(psycopg.errors.DependentObjectsStillExist):
+        restore(_conninfo(neon), script, replace=True)
+    assert _bot_data(neon) == before
+
+
+def test_typed_entries_alone_are_also_existing_data(source: URL, neon: URL) -> None:
+    script = dump.parse(_server_dump(source))
+    restore(_conninfo(neon), script)
+    with connect(neon) as conn:
+        conn.execute("DROP SCHEMA app, budget CASCADE; DROP TABLE public.alembic_version")
+    with pytest.raises(RestoreError, match="already has"):
+        restore(_conninfo(neon), script)
+
+
 def test_a_dump_with_other_tables_or_an_incomplete_one_is_refused(source: URL, neon: URL) -> None:
     with connect(source) as conn:
         conn.execute("CREATE TABLE public.raw_bit (id int)")
-    text = _server_dump(source)
     with pytest.raises(dump.DumpError, match="more than the bot's data"):
-        dump.parse(text)
+        dump.parse(_server_dump(source))
     with connect(source) as conn:
-        conn.execute("DROP TABLE public.raw_bit")
+        conn.execute("ALTER TABLE public.raw_bit SET SCHEMA raw")
+    with pytest.raises(dump.DumpError, match="more than the bot's data"):
+        dump.parse(_server_dump(source))
+    with connect(source) as conn:
+        conn.execute("DROP TABLE raw.raw_bit")
     text = _server_dump(source)
     for cut in (text.index("item 3"), text.index("ADD CONSTRAINT")):
         with pytest.raises(dump.DumpError, match="cut off|not complete"):
@@ -275,16 +330,20 @@ def test_a_copy_has_only_the_bots_data_and_can_be_restored(
     day: datetime, keys: list[str],
 ) -> None:
     restore(_conninfo(neon), dump.parse(_server_dump(source)))
+    _fill_raw_bot(neon)
     _set_day(monkeypatch, day)
 
     assert backup.handler({}, None)["keys"] == keys
     assert [o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET)["Contents"]] == keys
     text = gzip.decompress(s3.get_object(Bucket=BUCKET, Key=keys[-1])["Body"].read()).decode()
-    assert "raw_" not in text
+    assert not any(name in text for name in ("raw_isracard", "raw_leumi", "raw_bit"))
 
     before, raw = _bot_data(neon), _raw_state(neon)
+    assert (len(before["raw_bot"]), len(before["raw_bot_actions"])) == (3, 2)
     with connect(neon) as conn:
         conn.execute("DELETE FROM budget.transactions")
+        conn.execute("DELETE FROM raw.raw_bot_actions")
+        conn.execute("DELETE FROM raw.raw_bot WHERE item_no = 2")
     restore(_conninfo(neon), dump.parse(text), replace=True)
     assert _bot_data(neon) == before
     assert _raw_state(neon) == raw
@@ -292,6 +351,38 @@ def test_a_copy_has_only_the_bots_data_and_can_be_restored(
     empty = create_database()  # the whole database is lost
     restore(_conninfo(empty), dump.parse(text))
     assert _bot_data(empty) == before
+    for url in (neon, empty):  # new actions come after the restored ones
+        with connect(url) as conn:
+            new_id = conn.execute(
+                "INSERT INTO raw.raw_bot_actions (user_id, message_id, item_no, action) "
+                "VALUES (1001, 10, 2, 'delete') RETURNING id"
+            ).fetchone()[0]
+            assert new_id > max(row[0] for row in before["raw_bot_actions"])
+
+
+@pytest.mark.parametrize("schema_exists", [True, False])
+def test_a_copy_made_between_the_new_code_and_the_migration_can_be_restored(
+    s3: Any, neon: URL, source: URL, create_database: Callable[[], URL], schema_exists: bool
+) -> None:
+    """The deploy updates the backup function first, then migrates."""
+    restore(_conninfo(neon), dump.parse(_server_dump(source)))
+    downgrade_to("0008", neon)
+    if not schema_exists:
+        with connect(neon) as conn:
+            for table in ("raw_isracard", "raw_leumi", "raw_bit"):
+                conn.execute(f"ALTER TABLE raw.{table} SET SCHEMA public")
+            conn.execute("DROP SCHEMA raw")
+
+    assert backup.handler({"manual": True}, None) == {"ok": True}
+
+    text = gzip.decompress(s3.get_object(Bucket=BUCKET, Key=backup.MANUAL_KEY)["Body"].read()).decode()
+    run_migrations(neon, max_retries=1)
+    before = _bot_data(neon)
+    _fill_raw_bot(neon)
+    empty = create_database()
+    for url in (neon, empty):
+        restore(_conninfo(url), dump.parse(text), replace=True)
+        assert _bot_data(url) == before
 
 
 def test_a_requested_copy_is_the_same_and_leaves_the_nightly_ones_alone(

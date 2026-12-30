@@ -1,22 +1,18 @@
 """
-Pins the current behaviour of manual text entry (the fast parser; the LLM fallback was
-removed in #20) against a real database: bot/services/expense.py. Part of issue #11.
+Manual text entry against a real database: the checks that need it (bot/services/entry_checks.py, the
+rest is in tests/test_entry_checks.py) and saving (bot/services/expense.py). Part of issue #11.
 
 Tests named test_current_behaviour_... record known problems on purpose. A fix should
 update them deliberately.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 import pytest
 
-from bot.services.expense import (
-    get_local_date,
-    parse_expense_message,
-    process_expense_text,
-    save_expense_item,
-)
+from bot.services.entry_checks import Entry, EntryError, Reason, check_message
+from bot.services.expense import TypedMessage, get_local_date, resolve_category_from_alias, save_expense_item
 from tests.integration.conftest import (
     CATEGORY_INTERNAL_TRANSFER,
     CATEGORY_OTHER_INCOME,
@@ -36,114 +32,47 @@ async def _transaction(db: psycopg.AsyncConnection, transaction_id: int) -> dict
     return row
 
 
-# --- Parsing ---------------------------------------------------------------------------
+# --- Checks ----------------------------------------------------------------------------
 
-async def test_item_account_amount_with_aliases(db: psycopg.AsyncConnection, household: Household) -> None:
-    [item] = await process_expense_text("testcoffee testcash 25", household.user_id, db)
-
-    assert item["item_name"] == "testcoffee"
-    assert item["amount"] == 25.0
-    assert item["account_id"] == household.cash_account
-    assert item["category_id"] == CATEGORY_RESTAURANTS
-    assert item["comment"] is None
-    assert item["date"] == get_local_date().isoformat()
+DAY = date(2026, 3, 1)
 
 
-async def test_the_date_counts_from_the_day_the_message_was_sent(
-    db: psycopg.AsyncConnection, household: Household
-) -> None:
-    """A message may be processed days later, after the bot was off (#111)."""
-    text = "testcoffee testcash 1, testcoffee testcash 2 yesterday, testcoffee testcash 3 позавчера"
-    items = await process_expense_text(text, household.user_id, db, date(2026, 3, 1))
-    assert [item["date"] for item in items] == ["2026-03-01", "2026-02-28", "2026-02-27"]
+async def test_accounts_are_found_by_their_words(db: psycopg.AsyncConnection, household: Household) -> None:
+    text = "testcoffee TestCash 25, taxi testbank 40, lunch testtransit 500"
+    checked = await check_message(text, household.user_id, db, DAY)
+
+    assert checked.entries == (
+        Entry(1, "testcoffee", 25.0, household.cash_account, "TestCash", "cash", None, DAY),
+        Entry(2, "taxi", 40.0, household.bank_account, "testbank", "card", None, DAY),
+        Entry(3, "lunch", 500.0, household.transit_account, "testtransit", "transit", None, DAY),
+    )
 
 
 async def test_generic_card_word_resolves_to_the_users_own_card(
     db: psycopg.AsyncConnection, household: Household
 ) -> None:
-    [mine] = await process_expense_text("testcoffee card 10", household.user_id, db)
-    [theirs] = await process_expense_text("testcoffee карта 10", household.other_user_id, db)
+    [mine] = (await check_message("testcoffee card 10", household.user_id, db, DAY)).entries
+    [theirs] = (await check_message("testcoffee карта 10", household.other_user_id, db, DAY)).entries
 
-    assert mine["account_id"] == household.own_card_account
-    assert theirs["account_id"] == household.other_card_account
-
-
-async def test_multi_word_item_trailing_comment_and_currency_words(
-    db: psycopg.AsyncConnection, household: Household
-) -> None:
-    [item] = await process_expense_text("big lunch testcash 120 with friends шекелей", household.user_id, db)
-
-    assert item["item_name"] == "big lunch"
-    assert item["amount"] == 120.0
-    assert item["account_id"] == household.cash_account
-    assert item["comment"] == "with friends"
+    assert mine.account_id == household.own_card_account
+    assert theirs.account_id == household.other_card_account
 
 
-async def test_currency_word_alone_leaves_no_comment(db: psycopg.AsyncConnection, household: Household) -> None:
-    [item] = await process_expense_text("testcoffee testcash 25 nis", household.user_id, db)
-    assert item["comment"] is None
+async def test_any_error_returns_only_the_errors(db: psycopg.AsyncConnection, household: Household) -> None:
+    """All or nothing: with one wrong entry, no entry is returned for saving (#20, #115)."""
+    text = "testcoffee testcash 25, testcoffee nosuchaccount 5, taxi testbank 150.01"
+    checked = await check_message(text, household.user_id, db, DAY)
+
+    assert checked.entries == ()
+    assert checked.errors == (
+        EntryError(2, "testcoffee nosuchaccount 5", Reason.UNKNOWN_ACCOUNT, "nosuchaccount"),
+        EntryError(3, "taxi testbank 150.01", Reason.CARD_LIMIT_EXCEEDED),
+    )
 
 
-@pytest.mark.parametrize(
-    ("word", "days_ago"),
-    [("вчера", 1), ("yesterday", 1), ("позавчера", 2), ("сегодня", 0), ("today", 0)],
-)
-async def test_relative_date_words(
-    db: psycopg.AsyncConnection, household: Household, word: str, days_ago: int
-) -> None:
-    [item] = await process_expense_text(f"testcoffee testcash 25 {word}", household.user_id, db)
-
-    assert item["date"] == (get_local_date() - timedelta(days=days_ago)).isoformat()
-    assert item["comment"] is None
-
-
-async def test_several_items_separated_by_commas(db: psycopg.AsyncConnection, household: Household) -> None:
-    items = await process_expense_text("testcoffee testcash 25, taxi testbank 40", household.user_id, db)
-
-    assert [(i["item_name"], i["amount"], i["account_id"]) for i in items] == [
-        ("testcoffee", 25.0, household.cash_account),
-        ("taxi", 40.0, household.bank_account),
-    ]
-
-
-async def test_item_and_amount_without_account(db: psycopg.AsyncConnection, household: Household) -> None:
-    """Two words parse fine but leave the account empty; saving then refuses it (see below)."""
-    [item] = await process_expense_text("testcoffee 25", household.user_id, db)
-    assert item["account_id"] is None
-    assert "error" not in item
-
-
-async def test_unknown_account_word_is_an_error(db: psycopg.AsyncConnection, household: Household) -> None:
-    [item] = await parse_expense_message("testcoffee nosuchaccount 25", household.user_id, db)
-    assert item == {"original": "testcoffee nosuchaccount 25", "error": "unknown_account",
-                    "account_alias": "nosuchaccount"}
-
-
-async def test_any_parse_error_returns_only_the_errors(db: psycopg.AsyncConnection, household: Household) -> None:
-    """All or nothing: if one part can't be read, no part is returned for saving (#20)."""
-    items = await process_expense_text("testcoffee testcash 25, testcoffee nosuchaccount 5", household.user_id, db)
-
-    assert items == [{"original": "testcoffee nosuchaccount 5", "error": "unknown_account",
-                      "account_alias": "nosuchaccount"}]
-
-
-async def test_unparseable_parts_are_marked(db: psycopg.AsyncConnection, household: Household) -> None:
-    items = await parse_expense_message("lonely, testcoffee testcash many", household.user_id, db)
-    assert [i["error"] for i in items] == ["not_enough_words", "invalid_amount"]
-
-
-async def test_current_behaviour_decimal_comma_splits_the_message(
-    db: psycopg.AsyncConnection, household: Household
-) -> None:
-    """
-    Known problem: the message is split on commas before amounts are parsed, so "150,5"
-    becomes two parts. The trailing "5" fails to parse, so the whole message is refused even
-    though it was in the fast-parser format.
-    """
-    items = await parse_expense_message("testcoffee testcash 150,5", household.user_id, db)
-
-    assert items[0]["amount"] == 150.0
-    assert items[1] == {"original": "5", "error": "not_enough_words"}
+async def test_the_category_comes_from_the_item_name(db: psycopg.AsyncConnection, household: Household) -> None:
+    assert await resolve_category_from_alias("testcoffee", db) == CATEGORY_RESTAURANTS
+    assert await resolve_category_from_alias("nosuchitem", db) is None
 
 
 async def test_current_behaviour_category_lookup_is_case_sensitive(
@@ -153,27 +82,31 @@ async def test_current_behaviour_category_lookup_is_case_sensitive(
     Known problem: manual entry looks up the lower-cased item name, but aliases learned from
     statements are stored upper-case (e.g. 'TESTMERCHANT'), so they never match here.
     """
-    [item] = await process_expense_text("testmerchant testcash 10", household.user_id, db)
-    assert item["category_id"] is None
+    assert await resolve_category_from_alias("testmerchant", db) is None
 
 
 # --- Saving ----------------------------------------------------------------------------
 
-def _item(household: Household, **overrides: Any) -> dict[str, Any]:
-    item: dict[str, Any] = {
+def _entry(household: Household, **overrides: Any) -> Entry:
+    fields: dict[str, Any] = {
+        "number": 1,
         "item_name": "testcoffee",
         "amount": 25.0,
         "account_id": household.cash_account,
-        "category_id": CATEGORY_RESTAURANTS,
+        "account": "testcash",
+        "account_type": "cash",
         "comment": None,
-        "date": None,
+        "day": get_local_date(),
     }
-    item.update(overrides)
-    return item
+    return Entry(**fields | overrides)
+
+
+def _message(household: Household) -> TypedMessage:
+    return TypedMessage(household.user_id, 10, "testcoffee testcash 25", datetime.now(timezone.utc))
 
 
 async def test_cash_expense_is_confirmed_and_negative(db: psycopg.AsyncConnection, household: Household) -> None:
-    result = await save_expense_item(_item(household), household.user_id, "en", db, "manual_text")
+    result = await save_expense_item(_entry(household), CATEGORY_RESTAURANTS, _message(household), db, "manual_text")
     await db.commit()
 
     assert result["status"] == "confirmed"
@@ -192,32 +125,13 @@ async def test_cash_expense_is_confirmed_and_negative(db: psycopg.AsyncConnectio
     }
 
 
-@pytest.mark.parametrize("account_field", ["own_card_account", "bank_account", "transit_account"])
+@pytest.mark.parametrize("account_type", ["card", "transit"])
 async def test_non_cash_entries_are_pending(
-    db: psycopg.AsyncConnection, household: Household, account_field: str
+    db: psycopg.AsyncConnection, household: Household, account_type: str
 ) -> None:
     """Anything that isn't a cash account waits for a statement to confirm it."""
-    item = _item(household, account_id=getattr(household, account_field))
-    result = await save_expense_item(item, household.user_id, "en", db, "manual_text")
-    assert result["status"] == "pending"
-
-
-async def test_card_entries_over_150_are_refused(db: psycopg.AsyncConnection, household: Household) -> None:
-    item = _item(household, account_id=household.own_card_account, amount=150.01)
-    assert await save_expense_item(item, household.user_id, "en", db, "manual_text") == {
-        "error": "card_limit_exceeded"
-    }
-
-    at_limit = _item(household, account_id=household.own_card_account, amount=150)
-    assert "id" in await save_expense_item(at_limit, household.user_id, "en", db, "manual_text")
-
-
-async def test_current_behaviour_card_limit_only_applies_to_card_accounts(
-    db: psycopg.AsyncConnection, household: Household
-) -> None:
-    """The 150 limit checks account type 'card' only; a transit account accepts any amount."""
-    item = _item(household, account_id=household.transit_account, amount=5000)
-    result = await save_expense_item(item, household.user_id, "en", db, "manual_text")
+    entry = _entry(household, account_type=account_type)
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, _message(household), db, "manual_text")
     assert result["status"] == "pending"
 
 
@@ -234,16 +148,16 @@ async def test_current_behaviour_card_limit_only_applies_to_card_accounts(
 async def test_amount_sign_follows_the_category_group(
     db: psycopg.AsyncConnection, household: Household, category_id: int | None, amount: float, expected: float
 ) -> None:
-    item = _item(household, item_name="something", category_id=category_id, amount=amount)
-    result = await save_expense_item(item, household.user_id, "en", db, "manual_text")
+    entry = _entry(household, item_name="something", amount=amount)
+    result = await save_expense_item(entry, category_id, _message(household), db, "manual_text")
     assert result["db_amount"] == expected
 
 
 async def test_income_keyword_without_category_becomes_other_income(
     db: psycopg.AsyncConnection, household: Household
 ) -> None:
-    item = _item(household, item_name="зарплата march", category_id=None, amount=5000)
-    result = await save_expense_item(item, household.user_id, "en", db, "manual_text")
+    entry = _entry(household, item_name="зарплата march", amount=5000)
+    result = await save_expense_item(entry, None, _message(household), db, "manual_text")
     await db.commit()
 
     assert result["db_amount"] == 5000.0
@@ -252,16 +166,9 @@ async def test_income_keyword_without_category_becomes_other_income(
 
 async def test_explicit_date_and_comment_are_stored(db: psycopg.AsyncConnection, household: Household) -> None:
     day = get_local_date() - timedelta(days=2)
-    item = _item(household, date=day.isoformat(), comment="with friends")
-    result = await save_expense_item(item, household.user_id, "en", db, "manual_voice")
+    entry = _entry(household, day=day, comment="with friends")
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, _message(household), db, "manual_voice")
     await db.commit()
 
     row = await _transaction(db, result["id"])
     assert (row["day"], row["comment"], row["source_type"]) == (day, "with friends", "manual_voice")
-
-
-async def test_missing_account_is_refused(db: psycopg.AsyncConnection, household: Household) -> None:
-    item = _item(household, account_id=None)
-    assert await save_expense_item(item, household.user_id, "en", db, "manual_text") == {
-        "error": "account_not_found"
-    }

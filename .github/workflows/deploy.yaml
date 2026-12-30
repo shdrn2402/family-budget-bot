@@ -7,7 +7,6 @@ on:
   pull_request:
     branches:
       - main
-      - develop
 
 # Least privilege: the tests only read the repository.
 permissions:

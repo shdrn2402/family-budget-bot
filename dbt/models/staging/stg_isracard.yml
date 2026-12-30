@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: stg_isracard
+    description: Charged purchases and refunds of all Isracard cards, one row per charge, from start_date on.
+    columns:
+      - name: file_name
+        description: Statement the row comes from. With row_number it identifies the row in raw_isracard.
+      - name: row_number
+        description: Place of the row in the statement.
+      - name: section
+        description: Table of the statement (billing, outside_billing, or unknown for a table without a recognised title).
+      - name: card_owner
+        description: Name of the card owner.
+        data_tests:
+          - not_null
+      - name: transaction_date
+        description: Date the row counts on. The charge date for an instalment, the purchase date for everything else.
+        data_tests:
+          - not_null
+      - name: purchase_date
+        description: Date of the purchase. The same for all instalments of a purchase.
+      - name: merchant
+        description: Merchant as in the statement.
+        data_tests:
+          - not_null
+      - name: amount
+        description: What was really charged, in shekels. Negative for an expense, positive for a refund.
+        data_tests:
+          - not_null
+      - name: original_amount
+        description: Price as in the statement, in original_currency and with the sign of the statement. For an instalment the price of the whole purchase.
+      - name: original_currency
+        description: Currency of original_amount.
+      - name: instalment_number
+        description: Number of the instalment. Empty for a purchase paid at once.
+      - name: instalment_count
+        description: How many instalments the purchase has. Empty for a purchase paid at once.
+      - name: voucher
+        description: Voucher number of the charge. A repeated one means that a charge is counted twice.
+        data_tests:
+          - unique
+          - not_null
+      - name: notes
+        description: Notes as in the statement.

@@ -1,0 +1,24 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Bank statements loaded from S3 by the load function (ingestion/load.py), and entries typed in the bot (db/raw_bot.py).
+    schema: raw
+    tables:
+      - name: raw_isracard
+        description: One row per line of an Isracard statement, all cards together.
+      - name: raw_leumi
+        description: One row per line of an account statement (FibiSave).
+      - name: raw_bot
+        description: One row per entry typed in the bot, as it was typed.
+      - name: raw_bot_actions
+        description: Edits and deletions of these entries made in the bot. The order of id is their order.
+
+  - name: budget
+    description: Tables of the bot (migrations/).
+    schema: budget
+    tables:
+      - name: transactions
+        description: Ledger of the bot, typed entries and old statement imports together.
+      - name: accounts
+        description: Cards, cash and other accounts, with their owners.

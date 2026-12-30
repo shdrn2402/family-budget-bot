@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Message
+from telegram import Message, User
 
 from bot.handlers.document import document_handler, statement_callback_handler
 from bot.texts import get_text
@@ -36,6 +36,7 @@ def _file_message(file_name: str) -> MagicMock:
     message = MagicMock(spec=Message)
     message.document = MagicMock(file_name=file_name, file_id="file_1")
     message.date = SENT
+    message.from_user = MagicMock(spec=User, id=1002)
     message.reply_text = AsyncMock()
     return message
 
@@ -82,7 +83,7 @@ def _buttons(markup) -> list[tuple[str, str]]:
 )
 async def test_a_file_with_a_full_name_is_sent_without_questions(upload: MagicMock, file_name: str, key: str) -> None:
     text, buttons = await _send(file_name)
-    assert upload.call_args.args[1:] == ("bucket", key, {})
+    assert upload.call_args.args[1:] == ("bucket", key, {"sender-id": "1002"})
     assert Path(key).name in text
     assert buttons == []
 
@@ -97,6 +98,7 @@ async def test_a_leumi_file_asks_for_the_month_and_then_goes_to_s3(upload: Magic
 
     text, buttons = await _press("stmt:leumi:2026_12", _file_message("FibiSave0000_06.xls"))
     assert upload.call_args.args[2] == "source=leumi/FibiSave_2026_12.xls"
+    assert upload.call_args.args[3] == {"sender-id": "1002"}  # who sent the file, not who pressed the button
     assert buttons == []
 
 

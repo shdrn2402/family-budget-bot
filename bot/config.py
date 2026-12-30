@@ -7,6 +7,9 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 # Load environment variables from .env file
 load_dotenv()
 
+# The S3 metadata of a statement: the Telegram ID of who sent it. The same name is in ingestion/handler.py.
+SENDER_METADATA = "sender-id"
+
 
 def parse_user_ids(text: str) -> list[int]:
     """Comma-separated Telegram IDs. The first one is the admin."""

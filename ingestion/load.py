@@ -37,17 +37,24 @@ def get_client() -> Any:
     return boto3.client("s3")
 
 
-def handler(event: dict[str, Any], context: Any) -> None:
+def handler(event: dict[str, Any], context: Any) -> dict[str, int]:
+    """The loaded copies and their numbers of rows, for the message in Telegram (maintenance/alert.py)."""
+    loaded = {}
     for record in event["Records"]:
         # S3 sends keys URL-encoded.
-        process(record["s3"]["bucket"]["name"], unquote_plus(record["s3"]["object"]["key"]))
+        key = unquote_plus(record["s3"]["object"]["key"])
+        count = process(record["s3"]["bucket"]["name"], key)
+        if count is not None:
+            loaded[key] = count
+    return loaded
 
 
-def process(bucket: str, key: str) -> None:
+def process(bucket: str, key: str) -> int | None:
+    """The number of loaded rows, or None if the object is not a statement copy."""
     match = COPY_KEY.fullmatch(key)
     if match is None:
         logger.warning("Ignored an object that is not a statement copy")
-        return
+        return None
     source, file_name = match[1], match[2]
     try:
         with psycopg.connect(os.environ["NEON_DATABASE_URL"], connect_timeout=CONNECT_TIMEOUT_SECONDS) as conn:
@@ -62,6 +69,7 @@ def process(bucket: str, key: str) -> None:
         code = getattr(e, "sqlstate", None)
         raise LoadError(f"{type(e).__name__} {code}" if code else type(e).__name__) from None
     logger.info("Loaded %s: %d rows", key, count)
+    return count
 
 
 def create_tables(conn: psycopg.Connection) -> None:
@@ -77,7 +85,7 @@ def replace_rows(conn: psycopg.Connection, source: str, file_name: str, rows: pa
         raise ValueError("The rows do not belong to this file")
     if source != "isracard":
         rows = rows.drop_columns("card_owner")  # always empty: these files are not about one card
-    table = sql.Identifier(f"raw_{source}")
+    table = sql.Identifier("raw", f"raw_{source}")
     conn.execute(sql.SQL("DELETE FROM {} WHERE file_name = %s").format(table), (file_name,))
     columns = sql.SQL(", ").join(map(sql.Identifier, rows.column_names))
     with conn.cursor().copy(sql.SQL("COPY {} ({}) FROM STDIN").format(table, columns)) as copy:

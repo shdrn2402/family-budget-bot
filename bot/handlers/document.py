@@ -10,10 +10,10 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from telegram import Document, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ContextTypes
 
-from bot.config import Config
+from bot.config import SENDER_METADATA, Config
 from bot.handlers.common import check_access
 from bot.services.expense import get_local_date
 from bot.texts import get_text
@@ -92,18 +92,20 @@ async def _next_step(
                         [(_card_label(c, lang), f"{source}:{period}:{c['id']}") for c in cards], per_row=1
                     )
         name = name_for_period(source, period, Path(document.file_name).suffix, card)
-    return await _send(document, source, name, lang, context), None
+    return await _send(message, source, name, lang, context), None
 
 
 async def _send(
-    document: Document, source: str, name: str, lang: str | None, context: ContextTypes.DEFAULT_TYPE
+    message: Message, source: str, name: str, lang: str | None, context: ContextTypes.DEFAULT_TYPE
 ) -> str:
+    # The result of the loading goes to who sent the file, whoever pressed the buttons.
+    metadata = {SENDER_METADATA: str(message.from_user.id)} if message.from_user else {}
     try:
-        file = await context.bot.get_file(document.file_id)
+        file = await context.bot.get_file(message.document.file_id)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "statement"
             await file.download_to_drive(path)
-            await asyncio.to_thread(upload_file_to_s3, path, Config.LANDING_BUCKET, build_s3_key(source, name), {})
+            await asyncio.to_thread(upload_file_to_s3, path, Config.LANDING_BUCKET, build_s3_key(source, name), metadata)
     except Exception:
         logger.exception("A statement was not sent to S3")
         return get_text("statement_failed", lang)

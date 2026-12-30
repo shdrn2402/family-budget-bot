@@ -1,8 +1,9 @@
 # pyrefly: ignore [missing-import]
 import pytest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from unittest.mock import AsyncMock, patch, MagicMock
 from bot.handlers.expense import expense_message_handler
+from bot.services.entry_checks import CheckedMessage, Entry
 # pyrefly: ignore [missing-import]
 from telegram import InlineKeyboardMarkup
 
@@ -13,7 +14,7 @@ async def test_expense_handler_sends_inline_keyboard():
     # Mock update and context
     update = MagicMock()
     update.message = AsyncMock()
-    update.message.text = "хлеб нал 50, такси карта 300"
+    update.message.text = "хлеб нал 50, такси нал 300"
     update.message.date = datetime.now(timezone.utc)
     update.effective_user.id = 123
     update.effective_user.language_code = "ru"
@@ -22,32 +23,18 @@ async def test_expense_handler_sends_inline_keyboard():
     
     # Mock check_access (allow access)
     with patch("bot.handlers.expense.check_access", new_callable=AsyncMock) as mock_check_access, \
-         patch("db.accounts.get_type", new_callable=AsyncMock, return_value='cash'), \
          patch("db.transactions.insert_manual", new_callable=AsyncMock, return_value=99), \
-         patch("bot.handlers.expense.process_expense_text", new_callable=AsyncMock) as mock_process:
+         patch("bot.handlers.expense.check_message", new_callable=AsyncMock) as mock_check:
 
         mock_check_access.return_value = True
 
-        # Mock process_expense_text returning 2 valid items
-        mock_process.return_value = [
-            {
-                'item_name': 'хлеб',
-                'amount': 50.0,
-                'account_id': 1,
-                'account_alias': 'нал',
-                'category_id': 2,
-                'original': 'хлеб нал 50'
-            },
-            {
-                'item_name': 'такси',
-                'amount': 300.0,
-                'account_id': 2,
-                'account_alias': 'карта',
-                'category_id': None,
-                'original': 'такси карта 300'
-            }
-        ]
-        
+        # The checks return 2 valid entries
+        today = date(2026, 6, 10)
+        mock_check.return_value = CheckedMessage(2, entries=(
+            Entry(1, 'хлеб', 50.0, 1, 'нал', 'cash', None, today),
+            Entry(2, 'такси', 300.0, 1, 'нал', 'cash', None, today),
+        ))
+
         # Call the handler
         await expense_message_handler(update, context)
         

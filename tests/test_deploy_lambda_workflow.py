@@ -31,13 +31,13 @@ def _step(job: str, name: str) -> dict[str, Any]:
     return next(step for step in _job(job)["steps"] if step.get("name") == name)
 
 
-def test_only_package_changes_on_develop_start_a_deploy() -> None:
+def test_only_package_changes_on_main_start_a_deploy() -> None:
     workflow = _workflow()
     # PyYAML (YAML 1.1) parses the bare key `on` as boolean True.
     triggers = workflow.get("on", workflow.get(True))
     assert set(triggers) == {"push"}
     assert triggers["push"] == {
-        "branches": ["develop"],
+        "branches": ["main"],
         "paths": [
             "ingestion/**", "budget_core/**", "bot/**", "db/**", "storage/**", "maintenance/**", "migrations/**",
             "alembic.ini", "uv.lock", ".github/scripts/deploy_bot.sh", ".github/workflows/deploy_lambda.yaml",

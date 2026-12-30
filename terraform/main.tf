@@ -221,6 +221,13 @@ data "aws_iam_policy_document" "anonymize_statements_policy" {
   statement {
     effect = "Allow"
     actions = [
+      "lambda:InvokeFunction"
+    ]
+    resources = [aws_lambda_function.alert_bot.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
       "logs:CreateLogStream",
       "logs:PutLogEvents"
     ]
@@ -266,6 +273,20 @@ resource "aws_lambda_permission" "anonymize_statements" {
   source_arn    = aws_s3_bucket.data_landing_zone.arn
 }
 
+# Only failures: after a success the loader starts, and it reports the result.
+resource "aws_lambda_function_event_invoke_config" "anonymize_statements" {
+  function_name = aws_lambda_function.anonymize_statements.function_name
+
+  destination_config {
+    on_failure {
+      destination = aws_lambda_function.alert_bot.arn
+    }
+  }
+
+  # AWS checks the role's right to call the destination.
+  depends_on = [aws_iam_role_policy.anonymize_statements_policy]
+}
+
 data "aws_iam_policy_document" "load_statements_assume_role" {
   statement {
     effect = "Allow"
@@ -294,6 +315,13 @@ data "aws_iam_policy_document" "load_statements_policy" {
       "s3:GetObject"
     ]
     resources = ["${aws_s3_bucket.data_landing_zone.arn}/anonymized/*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "lambda:InvokeFunction"
+    ]
+    resources = [aws_lambda_function.alert_bot.arn]
   }
   statement {
     effect = "Allow"
@@ -341,6 +369,23 @@ resource "aws_lambda_permission" "load_statements" {
   function_name = aws_lambda_function.load_statements.function_name
   principal     = "s3.amazonaws.com"
   source_arn    = aws_s3_bucket.data_landing_zone.arn
+}
+
+resource "aws_lambda_function_event_invoke_config" "load_statements" {
+  function_name = aws_lambda_function.load_statements.function_name
+
+  destination_config {
+    on_failure {
+      destination = aws_lambda_function.alert_bot.arn
+    }
+
+    on_success {
+      destination = aws_lambda_function.alert_bot.arn
+    }
+  }
+
+  # AWS checks the role's right to call the destination.
+  depends_on = [aws_iam_role_policy.load_statements_policy]
 }
 
 resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
@@ -658,7 +703,7 @@ resource "aws_lambda_permission" "backup_bot" {
   source_arn    = aws_cloudwatch_event_rule.backup_bot.arn
 }
 
-# The alarms about the nightly copy call this function, and it writes to the admin in Telegram.
+# The alarms about the nightly copy and the results of the statement functions come here, and it writes in Telegram.
 data "aws_iam_policy_document" "alert_bot_assume_role" {
   statement {
     effect = "Allow"
@@ -687,6 +732,17 @@ data "aws_iam_policy_document" "alert_bot_policy" {
       "ssm:GetParameters"
     ]
     resources = local.ssm_bot_parameter_arns
+  }
+  # To read who sent a statement: the metadata of an object needs the same right as the object.
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:GetObject"
+    ]
+    resources = [
+      "${aws_s3_bucket.data_landing_zone.arn}/source=*",
+      "${aws_s3_bucket.data_landing_zone.arn}/anonymized/*"
+    ]
   }
   statement {
     effect = "Allow"
@@ -804,12 +860,12 @@ data "aws_iam_policy_document" "github_lambda_deploy_assume_role" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Only the develop branch of this repository; change it to main together with deploy_lambda.yaml.
+    # Only the main branch of this repository, the same one as in deploy_lambda.yaml.
     # The numbers are GitHub's permanent ids of the owner and the repository.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:shdrn2402@48353042/family-budget-bot@698203800:ref:refs/heads/develop"]
+      values   = ["repo:shdrn2402@48353042/family-budget-bot@698203800:ref:refs/heads/main"]
     }
   }
 }

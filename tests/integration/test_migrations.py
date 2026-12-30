@@ -279,3 +279,57 @@ def test_new_subcategories_reach_an_existing_database_and_reverse(create_databas
         assert conn.execute("SELECT max(id) FROM budget.categories").fetchone() == (44,)
         assert conn.execute("SELECT category_id FROM app.merchant_rules").fetchall() == [(32,)]
         assert conn.execute("SELECT category_id FROM budget.transactions").fetchall() == [(32,)]
+
+
+@pytest.mark.parametrize("schema_exists", [True, False])
+def test_raw_bot_tables_leave_the_statement_tables_alone(
+    create_database: Callable[[], URL], schema_exists: bool
+) -> None:
+    """0009 (#115): the schema raw may be there already, with the statement tables, and a downgrade keeps it."""
+    import psycopg
+
+    from bot.db_migrate import downgrade_to
+
+    before_url = create_database()
+    upgrade_to("0008", before_url)
+
+    url = create_database()
+    upgrade_to("0008", url)
+    statements = "SELECT ctid::text, xmin::text, * FROM raw.raw_bit"
+    with connect(url) as conn:
+        conn.execute("INSERT INTO budget.transactions (amount, date) VALUES (-10, now())")
+        if schema_exists:
+            conn.execute("CREATE SCHEMA raw CREATE TABLE raw_bit (id integer)")
+            conn.execute("INSERT INTO raw.raw_bit VALUES (1), (2)")
+            conn.commit()
+            rows = conn.execute(statements).fetchall()
+
+    upgrade_to("0009", url)
+    with connect(url) as conn:
+        assert conn.execute("SELECT message_id, item_no FROM budget.transactions").fetchall() == [(None, None)]
+        conn.execute("UPDATE budget.transactions SET message_id = 10, item_no = 1")
+        conn.execute(
+            "INSERT INTO raw.raw_bot (user_id, message_id, item_no, raw_text, expense_date, item_name, amount, account, "
+            "account_id, sent_at) VALUES (1, 10, 1, 'x cash 1', now(), 'x', 1, 'cash', 1, now())"
+        )
+        conn.commit()
+        for bad, error in (
+            ("UPDATE budget.transactions SET item_no = NULL", psycopg.errors.CheckViolation),
+            ("INSERT INTO raw.raw_bot_actions (user_id, message_id, item_no, action) VALUES (1, 10, 1, 'other')",
+             psycopg.errors.CheckViolation),
+            ("INSERT INTO raw.raw_bot_actions (user_id, message_id, item_no, action) VALUES (1, 10, 2, 'delete')",
+             psycopg.errors.ForeignKeyViolation),
+            ("INSERT INTO raw.raw_bot SELECT * FROM raw.raw_bot", psycopg.errors.UniqueViolation),
+        ):
+            with pytest.raises(error):
+                conn.execute(bad)
+            conn.rollback()
+
+    downgrade_to("0008", url)
+    with connect(url) as downgraded, connect(before_url) as before:
+        assert schema_snapshot(downgraded) == schema_snapshot(before)
+        left = downgraded.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'raw'").fetchall()
+        assert left == ([("raw_bit",)] if schema_exists else [])
+        assert downgraded.execute("SELECT to_regnamespace('raw') IS NOT NULL").fetchone() == (True,)
+        if schema_exists:
+            assert downgraded.execute(statements).fetchall() == rows
