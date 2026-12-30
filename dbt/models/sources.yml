@@ -7,3 +7,5 @@ sources:
     tables:
       - name: raw_isracard
         description: One row per line of an Isracard statement, all cards together.
+      - name: raw_leumi
+        description: One row per line of an account statement (FibiSave).

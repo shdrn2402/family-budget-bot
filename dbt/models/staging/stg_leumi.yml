@@ -1,0 +1,39 @@
+version: 2
+
+models:
+  - name: stg_leumi
+    description: Operations of the bank account, one row per operation, from start_date on. An operation that comes in two statements is kept once.
+    columns:
+      - name: file_name
+        description: Statement the row comes from, the later one if two have it. With row_number it identifies the row in raw_leumi.
+      - name: row_number
+        description: Place of the row in the statement.
+      - name: transaction_date
+        description: Date of the operation.
+        data_tests:
+          - not_null
+      - name: operation_type
+        description: >-
+          Kind of the operation: card_charge, cash_withdrawal, cash_deposit, benefit, salary,
+          own_transfer, transfer_in, cheque, transfer_out, loan_received, loan_closing,
+          loan_payment, interest, savings_short, savings_long, savings_return or bank_fee.
+          Empty if no rule matches.
+        # An empty type means that the bank sent a new kind of row and stg_leumi needs a new rule.
+        data_tests:
+          - not_null
+      - name: description
+        description: Description as in the statement.
+        data_tests:
+          - not_null
+      - name: reference
+        description: Reference number as in the statement.
+      - name: code
+        description: Operation code of the bank.
+      - name: amount
+        description: Full amount in shekels. Positive for money in, negative for money out.
+        data_tests:
+          - not_null
+      - name: atm_fee
+        description: Fee of the ATM, zero or negative. It is already part of amount. Only for cash_withdrawal, empty for the other types.
+      - name: balance
+        description: Account balance after the operation, as in the statement.
