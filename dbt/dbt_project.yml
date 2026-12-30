@@ -15,6 +15,8 @@ models:
       +schema: staging
     intermediate:
       +schema: intermediate
+    marts:
+      +schema: marts
 
 vars:
   # Models use data from this date on: earlier not all sources have statements.

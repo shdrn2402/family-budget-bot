@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: cash_wallet
+    description: >-
+      The cash wallet by month, from start_date to the last movement, without gaps. Money that left the wallet
+      is negative. A table, so it is as fresh as the last dbt run.
+    columns:
+      - name: month
+        description: First day of the month.
+        data_tests:
+          - unique
+          - not_null
+      - name: withdrawn
+        description: Cash taken from the bank account, without the fees of the ATM.
+      - name: deposited
+        description: Cash put back into the bank account, negative.
+      - name: spent
+        description: Cash spending from the manual entries, negative. Positive if more cash came in than was spent.
+      - name: unaccounted
+        description: Cash that is gone and nobody knows on what, negative.
+      - name: balance
+        description: Cash in the wallet at the end of the month. The wallet starts empty, so it can go below zero.
