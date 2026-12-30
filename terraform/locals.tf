@@ -45,6 +45,12 @@ locals {
   iam_github_lambda_deploy_name   = "${var.project_name}-github-lambda-deploy-${var.environment}"
   iam_github_lambda_deploy_policy = "${var.project_name}-github-lambda-deploy-policy-${var.environment}"
 
+  security_group_batch_name  = "${var.project_name}-batch-${var.environment}"
+  iam_batch_execution_name   = "${var.project_name}-batch-execution-${var.environment}"
+  iam_batch_execution_policy = "${var.project_name}-batch-execution-policy-${var.environment}"
+  batch_dbt_name             = "${var.project_name}-dbt-${var.environment}"
+  batch_queue_probe_name     = "${var.project_name}-queue-probe-${var.environment}"
+
   common_tags = {
     Project     = var.project_name
     Environment = var.environment
