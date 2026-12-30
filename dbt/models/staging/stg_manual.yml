@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: stg_manual
+    description: >-
+      Entries made by hand, one row per entry, from start_date on: typed in the bot, with the edits made there,
+      or added to budget.transactions directly, such as unaccounted cash. Deleted entries are left out.
+      A table, so it is as fresh as the last dbt run.
+    columns:
+      - name: entry_id
+        description: Unique key of the entry, transactions-<id> or raw_bot-<user_id>-<message_id>-<item_no>.
+        data_tests:
+          - unique
+          - not_null
+      - name: source
+        description: Where the entry comes from. transactions for entries older than raw_bot, raw_bot for the newer ones.
+      - name: transaction_id
+        description: Id of the row in budget.transactions. Only for the source transactions.
+      - name: user_id
+        description: Telegram id of the person who spent the money. Empty for unaccounted cash.
+      - name: message_id
+        description: Message with the entry. With user_id and item_no it identifies the row in raw_bot. Only for the source raw_bot.
+      - name: item_no
+        description: Number of the entry in the message, from 1. Only for the source raw_bot.
+      - name: spent_by
+        description: Name of the person who spent the money, taken from their own card. Empty without user_id or if they have no card.
+      - name: entry_date
+        description: >-
+          Date of the purchase. For an old entry that was merged into an Isracard row
+          it is the date of that row.
+        data_tests:
+          - not_null
+      - name: item_name
+        description: What was bought, as typed or renamed later. For an old merged entry it can end with the typed comment.
+      - name: comment
+        description: Typed comment. Empty for an old merged entry.
+      - name: amount
+        description: Amount in shekels. Negative for an expense, positive for income.
+        data_tests:
+          - not_null
+      - name: account
+        description: Name of the account the entry is on. It can differ from the card that was really charged.
+        data_tests:
+          - not_null
+      - name: account_type
+        description: Type of the account, such as card or cash.
+      - name: category_id
+        description: Category from budget.categories. For the source raw_bot only a category set by hand, otherwise empty.
+      - name: voucher
+        description: Voucher number of the Isracard row the bot merged the entry into. Empty for the other entries.
