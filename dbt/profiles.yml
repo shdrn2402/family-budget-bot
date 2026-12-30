@@ -1,7 +1,19 @@
+# dev, the default, writes every model to dbt_dev.
+# prod writes to staging, intermediate and marts.
 budget:
-  target: default
+  target: dev
   outputs:
-    default:
+    dev:
+      type: postgres
+      host: "{{ env_var('DB_HOST') }}"
+      port: "{{ env_var('DB_PORT', '5432') | as_number }}"
+      dbname: "{{ env_var('DB_NAME') }}"
+      user: "{{ env_var('DB_USER') }}"
+      password: "{{ env_var('DB_PASSWORD') }}"
+      sslmode: require
+      schema: dbt_dev
+      threads: 1
+    prod:
       type: postgres
       host: "{{ env_var('DB_HOST') }}"
       port: "{{ env_var('DB_PORT', '5432') | as_number }}"
