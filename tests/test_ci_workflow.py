@@ -17,8 +17,8 @@ def _triggers() -> dict[str, Any]:
     return workflow.get("on", workflow.get(True))
 
 
-def test_workflow_runs_on_pull_requests_to_main_and_develop() -> None:
-    assert _triggers()["pull_request"]["branches"] == ["main", "develop"]
+def test_workflow_runs_on_pull_requests_to_main() -> None:
+    assert _triggers()["pull_request"]["branches"] == ["main"]
 
 
 def test_workflow_still_runs_on_push_to_main() -> None:

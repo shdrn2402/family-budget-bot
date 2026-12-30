@@ -860,12 +860,12 @@ data "aws_iam_policy_document" "github_lambda_deploy_assume_role" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Only the develop branch of this repository; change it to main together with deploy_lambda.yaml.
+    # Only the main branch of this repository, the same one as in deploy_lambda.yaml.
     # The numbers are GitHub's permanent ids of the owner and the repository.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:shdrn2402@48353042/family-budget-bot@698203800:ref:refs/heads/develop"]
+      values   = ["repo:shdrn2402@48353042/family-budget-bot@698203800:ref:refs/heads/main"]
     }
   }
 }
