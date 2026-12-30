@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: int_cash_movements
+    description: >-
+      Everything that came into the cash wallet or left it, one row per movement, from start_date on.
+      A table, so it is as fresh as the last dbt run.
+    columns:
+      - name: movement_date
+        description: Date of the movement.
+        data_tests:
+          - not_null
+      - name: movement_type
+        description: >-
+          withdrawal and deposit come from the bank account, spending and unaccounted from the manual entries.
+          unaccounted is cash that is gone and nobody knows on what, the entries of category 44.
+        data_tests:
+          - not_null
+      - name: amount
+        description: Amount in shekels. Positive for cash that came into the wallet, negative for cash that left it. Without the fee of the ATM.
+        data_tests:
+          - not_null
+      - name: spent_by
+        description: Name of the person who spent the money. Empty for withdrawal, deposit and unaccounted.
+      - name: item_name
+        description: What was bought. Empty for withdrawal and deposit.
+      - name: category_id
+        description: Category from budget.categories. Empty for withdrawal and deposit.
+      - name: entry_id
+        description: Key of the entry in stg_manual. Empty for withdrawal and deposit.
