@@ -1,5 +1,5 @@
-{# A model goes to exactly the schema it names. By default dbt would add the schema
-   of the profile in front, for example staging_marts. #}
+{# With the target prod a model goes to exactly the schema it names. With any other
+   target all models go to the schema of the target, for example dbt_dev. #}
 {% macro generate_schema_name(custom_schema_name, node) -%}
-{{ (custom_schema_name or target.schema) | trim }}
+{{ generate_schema_name_for_env(custom_schema_name, node) }}
 {%- endmacro %}
