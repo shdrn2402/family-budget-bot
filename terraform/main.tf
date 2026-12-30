@@ -938,3 +938,139 @@ resource "aws_iam_role_policy" "github_lambda_deploy_policy" {
   role   = aws_iam_role.github_lambda_deploy.name
   policy = data.aws_iam_policy_document.github_lambda_deploy_policy.json
 }
+
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+  filter {
+    name   = "default-for-az"
+    values = ["true"]
+  }
+}
+
+# The jobs only call out: HTTPS for the image and the logs.
+resource "aws_security_group" "batch" {
+  name        = local.security_group_batch_name
+  description = "AWS Batch jobs: outgoing HTTPS only"
+  vpc_id      = data.aws_vpc.default.id
+
+  egress {
+    description = "HTTPS"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_cloudwatch_log_group" "batch" {
+  name              = "/aws/batch/${local.batch_dbt_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "batch_execution_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+}
+
+# Used by AWS to start a job, not by the code inside it.
+resource "aws_iam_role" "batch_execution" {
+  name               = local.iam_batch_execution_name
+  assume_role_policy = data.aws_iam_policy_document.batch_execution_assume_role.json
+}
+
+data "aws_iam_policy_document" "batch_execution_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.batch.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "batch_execution_policy" {
+  name   = local.iam_batch_execution_policy
+  role   = aws_iam_role.batch_execution.name
+  policy = data.aws_iam_policy_document.batch_execution_policy.json
+}
+
+# One vCPU in total and one per job, so only one job runs at a time.
+resource "aws_batch_compute_environment" "dbt" {
+  name = local.batch_dbt_name
+  type = "MANAGED"
+
+  compute_resources {
+    type               = "FARGATE"
+    max_vcpus          = 1
+    subnets            = data.aws_subnets.default.ids
+    security_group_ids = [aws_security_group.batch.id]
+  }
+}
+
+resource "aws_batch_job_queue" "dbt" {
+  name     = local.batch_dbt_name
+  state    = "ENABLED"
+  priority = 1
+
+  compute_environment_order {
+    order               = 1
+    compute_environment = aws_batch_compute_environment.dbt.arn
+  }
+}
+
+# An empty job that shows whether the queue runs one job at a time.
+resource "aws_batch_job_definition" "queue_probe" {
+  name                  = local.batch_queue_probe_name
+  type                  = "container"
+  platform_capabilities = ["FARGATE"]
+
+  container_properties = jsonencode({
+    image            = "public.ecr.aws/docker/library/busybox:1.37.0"
+    command          = ["sh", "-c", "date -u '+start %Y-%m-%dT%H:%M:%SZ'; sleep 60; date -u '+end %Y-%m-%dT%H:%M:%SZ'"]
+    executionRoleArn = aws_iam_role.batch_execution.arn
+    resourceRequirements = [
+      { type = "VCPU", value = "1" },
+      { type = "MEMORY", value = "2048" }
+    ]
+    # There is no NAT gateway: without a public IP the image cannot be pulled.
+    networkConfiguration = {
+      assignPublicIp = "ENABLED"
+    }
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = aws_cloudwatch_log_group.batch.name
+        "awslogs-region"        = var.aws_region
+        "awslogs-stream-prefix" = "queue-probe"
+      }
+    }
+  })
+
+  retry_strategy {
+    attempts = 1
+  }
+
+  timeout {
+    attempt_duration_seconds = 300
+  }
+}

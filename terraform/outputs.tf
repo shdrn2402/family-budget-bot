@@ -29,3 +29,13 @@ output "bot_webhook_url" {
   description = "Address for the Telegram webhook"
   value       = aws_lambda_function_url.bot.function_url
 }
+
+output "batch_job_queue_name" {
+  description = "Queue to submit AWS Batch jobs to"
+  value       = aws_batch_job_queue.dbt.name
+}
+
+output "batch_queue_probe_name" {
+  description = "Job definition of the queue probe"
+  value       = aws_batch_job_definition.queue_probe.name
+}
