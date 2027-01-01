@@ -57,6 +57,11 @@ locals {
   eventbridge_statement_results_name = "${var.project_name}-statement-results-${var.environment}"
   eventbridge_statement_loaded_name  = "${var.project_name}-statement-loaded-${var.environment}"
 
+  eventbridge_dbt_failed_name = "${var.project_name}-dbt-failed-${var.environment}"
+  eventbridge_alarms_name     = "${var.project_name}-alarms-${var.environment}"
+  metric_dbt_finished_name    = "${var.project_name}-dbt-finished-${var.environment}"
+  alarm_dbt_missing_name      = "${var.project_name}-dbt-missing-${var.environment}"
+
   # In a result Lambda names the function with its version, $LATEST here. The plain ARN is for safety.
   anonymize_statements_result_arns = [
     aws_lambda_function.anonymize_statements.arn,
