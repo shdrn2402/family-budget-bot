@@ -37,6 +37,20 @@ def get_client() -> Any:
     return boto3.client("s3")
 
 
+@lru_cache(maxsize=1)
+def read_parameter(name: str) -> str:
+    """As in bot/parameters.py, which is not in this package. A failed read is not kept."""
+    answer = boto3.client("ssm").get_parameter(Name=name, WithDecryption=True)
+    return answer["Parameter"]["Value"].strip()
+
+
+def get_database_url() -> str:
+    """In AWS the connection string is in the Parameter Store, elsewhere in the setting itself."""
+    if name := os.environ.get("NEON_URL_PARAMETER"):
+        return read_parameter(name)
+    return os.environ["NEON_DATABASE_URL"]
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, int]:
     """The loaded copies and their numbers of rows, for the message in Telegram (maintenance/alert.py)."""
     loaded = {}
@@ -57,7 +71,7 @@ def process(bucket: str, key: str) -> int | None:
         return None
     source, file_name = match[1], match[2]
     try:
-        with psycopg.connect(os.environ["NEON_DATABASE_URL"], connect_timeout=CONNECT_TIMEOUT_SECONDS) as conn:
+        with psycopg.connect(get_database_url(), connect_timeout=CONNECT_TIMEOUT_SECONDS) as conn:
             create_tables(conn)
             with conn.transaction():
                 # Before reading the file: of two overlapping runs, the last one reads the newest copy.

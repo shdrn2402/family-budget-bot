@@ -108,7 +108,7 @@ def test_aws_access_is_a_role_without_keys_and_the_account_stays_hidden() -> Non
 
 
 def test_function_settings_do_not_reach_the_public_logs() -> None:
-    """update-function-code returns the environment variables, the database password among them."""
+    """update-function-code returns the environment variables, the names of the card owners among them."""
     calls = re.findall(r"aws lambda .*", _commands().replace("\\\n", " "))
     assert calls
     for call in calls:
@@ -127,6 +127,9 @@ def test_names_match_terraform() -> None:
     assert bot["PARAMETERS_PREFIX"] == "/family-budget/prod/bot"
     assert 'ssm_bot_prefix = "/${var.project_name}/${var.environment}/bot"' in names
     assert f'["{TOKEN_PARAMETER}", "{USER_IDS_PARAMETER}"]' in names
+    # The connection string: only the parameter's name is in the settings.
+    assert "NEON_DATABASE_URL" not in main
+    assert len(re.findall(r"NEON_URL_PARAMETER += aws_ssm_parameter\.neon_url\.name", main)) == 4
     for package in ("bot.zip", "maintenance.zip"):
         assert f'"lambda/{package}"' in main
     for prefix, key in (("daily", DAILY_KEY), ("weekly", WEEKLY_KEY), ("manual", MANUAL_KEY)):

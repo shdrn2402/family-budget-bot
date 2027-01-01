@@ -1,5 +1,8 @@
-"""The bot's secrets in the AWS Parameter Store. The deploy writes them there (.github/scripts/deploy_bot.sh)."""
+"""The secrets in the AWS Parameter Store. The deploy writes the bot's ones there (.github/scripts/deploy_bot.sh),
+terraform/ the connection string of the database.
+"""
 import os
+from functools import lru_cache
 
 import boto3
 
@@ -18,3 +21,10 @@ def read_parameters() -> tuple[str, list[int]]:
         raise RuntimeError(f"Missing in the Parameter Store: {', '.join(answer['InvalidParameters'])}")
     values = {parameter["Name"]: parameter["Value"] for parameter in answer["Parameters"]}
     return values[names[0]].strip(), parse_user_ids(values[names[1]])
+
+
+@lru_cache(maxsize=1)
+def read_parameter(name: str) -> str:
+    """One secret, read once per process. A failed read is not kept, so the next call tries again."""
+    answer = boto3.client("ssm").get_parameter(Name=name, WithDecryption=True)
+    return answer["Parameter"]["Value"].strip()

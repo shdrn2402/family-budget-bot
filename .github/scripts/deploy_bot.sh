@@ -3,8 +3,7 @@
 # the migrations, then updates the bot. If a step fails, the bot stays on its old code.
 # So for a moment the old code works with the new schema: a migration must allow that.
 #
-# The logs are public. AWS answers with the settings of a function, the database password among them:
-# --query keeps them out.
+# The logs are public. AWS answers with all the settings of a function: --query keeps them out.
 set -euo pipefail
 
 : "${BUCKET:?}" "${BOT_FUNCTION:?}" "${MIGRATE_FUNCTION:?}" "${BACKUP_FUNCTION:?}" "${ALERT_FUNCTION:?}" "${PARAMETERS_PREFIX:?}"

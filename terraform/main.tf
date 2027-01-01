@@ -326,6 +326,13 @@ data "aws_iam_policy_document" "load_statements_policy" {
   statement {
     effect = "Allow"
     actions = [
+      "ssm:GetParameter"
+    ]
+    resources = [aws_ssm_parameter.neon_url.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
       "logs:CreateLogStream",
       "logs:PutLogEvents"
     ]
@@ -353,7 +360,7 @@ resource "aws_lambda_function" "load_statements" {
 
   environment {
     variables = {
-      NEON_DATABASE_URL = var.neon_database_url
+      NEON_URL_PARAMETER = aws_ssm_parameter.neon_url.name
     }
   }
 
@@ -361,6 +368,9 @@ resource "aws_lambda_function" "load_statements" {
   lifecycle {
     ignore_changes = [s3_object_version]
   }
+
+  # The function reads the connection string with this right.
+  depends_on = [aws_iam_role_policy.load_statements_policy]
 }
 
 resource "aws_lambda_permission" "load_statements" {
@@ -476,6 +486,13 @@ data "aws_iam_policy_document" "bot_policy" {
   statement {
     effect = "Allow"
     actions = [
+      "ssm:GetParameter"
+    ]
+    resources = [aws_ssm_parameter.neon_url.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
       "logs:CreateLogStream",
       "logs:PutLogEvents"
     ]
@@ -503,7 +520,7 @@ resource "aws_lambda_function" "bot" {
 
   environment {
     variables = {
-      NEON_DATABASE_URL          = var.neon_database_url
+      NEON_URL_PARAMETER         = aws_ssm_parameter.neon_url.name
       AWS_S3_LANDING_BUCKET_NAME = aws_s3_bucket.data_landing_zone.bucket
       BOT_TIMEZONE               = var.bot_timezone
       # For /backup.
@@ -517,6 +534,9 @@ resource "aws_lambda_function" "bot" {
   lifecycle {
     ignore_changes = [s3_object_version]
   }
+
+  # The function reads the connection string with this right.
+  depends_on = [aws_iam_role_policy.bot_policy]
 }
 
 # The webhook address. It is public, the bot itself rejects everyone without Telegram's secret token.
@@ -579,6 +599,13 @@ data "aws_iam_policy_document" "migrate_bot_policy" {
   statement {
     effect = "Allow"
     actions = [
+      "ssm:GetParameter"
+    ]
+    resources = [aws_ssm_parameter.neon_url.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
       "logs:CreateLogStream",
       "logs:PutLogEvents"
     ]
@@ -606,7 +633,7 @@ resource "aws_lambda_function" "migrate_bot" {
 
   environment {
     variables = {
-      NEON_DATABASE_URL = var.neon_database_url
+      NEON_URL_PARAMETER = aws_ssm_parameter.neon_url.name
     }
   }
 
@@ -614,6 +641,9 @@ resource "aws_lambda_function" "migrate_bot" {
   lifecycle {
     ignore_changes = [s3_object_version]
   }
+
+  # The function reads the connection string with this right.
+  depends_on = [aws_iam_role_policy.migrate_bot_policy]
 }
 
 data "aws_iam_policy_document" "backup_bot_assume_role" {
@@ -652,6 +682,13 @@ data "aws_iam_policy_document" "backup_bot_policy" {
   statement {
     effect = "Allow"
     actions = [
+      "ssm:GetParameter"
+    ]
+    resources = [aws_ssm_parameter.neon_url.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
       "logs:CreateLogStream",
       "logs:PutLogEvents"
     ]
@@ -679,7 +716,7 @@ resource "aws_lambda_function" "backup_bot" {
 
   environment {
     variables = {
-      NEON_DATABASE_URL          = var.neon_database_url
+      NEON_URL_PARAMETER         = aws_ssm_parameter.neon_url.name
       AWS_S3_LANDING_BUCKET_NAME = aws_s3_bucket.data_landing_zone.bucket
     }
   }
@@ -688,6 +725,9 @@ resource "aws_lambda_function" "backup_bot" {
   lifecycle {
     ignore_changes = [s3_object_version]
   }
+
+  # The function reads the connection string with this right.
+  depends_on = [aws_iam_role_policy.backup_bot_policy]
 }
 
 resource "aws_cloudwatch_event_rule" "backup_bot" {
@@ -983,6 +1023,14 @@ resource "aws_ecr_lifecycle_policy" "dbt" {
       }
     ]
   })
+}
+
+# The whole connection string, for the functions that use the database. They get only its name.
+resource "aws_ssm_parameter" "neon_url" {
+  name  = local.ssm_neon_url_name
+  type  = "SecureString"
+  tier  = "Standard"
+  value = var.neon_database_url
 }
 
 # The password from neon_database_url, for the dbt job only.
