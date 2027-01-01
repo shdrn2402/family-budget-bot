@@ -53,7 +53,11 @@ MESSAGES: dict[str, dict[str, str]] = {
         "backup_unknown": "⏳ The copy takes longer than usual. It may still be made: check S3 in a few minutes.",
         "backup_not_available": "This bot runs outside AWS, so /backup is not available here.",
         "backup_alert_failed": "⚠️ The nightly copy of the bot's data failed. AWS tries twice more in the next minutes. The reason is in the log of the backup function.",
-        "backup_alert_missing": "⚠️ There has been no nightly copy of the bot's data for more than a day. Check the backup function in AWS."
+        "backup_alert_missing": "⚠️ There has been no nightly copy of the bot's data for more than a day. Check the backup function in AWS.",
+        "dbt_failed": "⚠️ dbt failed. Not passed: {names}. The details are in the log of the AWS Batch job.",
+        "dbt_more_names": " and {count} more",
+        "dbt_failed_no_names": "⚠️ dbt failed. The reason is in the log of the AWS Batch job. If there is no log, it is in the job's status.",
+        "dbt_alert_missing": "⚠️ dbt has not finished for more than 26 hours. Check the dbt jobs in AWS Batch."
     },
     "ru": {
         "access_denied": "Извините, этот бот приватный и работает только для моей семьи.",
@@ -109,7 +113,11 @@ MESSAGES: dict[str, dict[str, str]] = {
         "backup_unknown": "⏳ Копия делается дольше обычного. Возможно, она ещё появится: проверьте S3 через несколько минут.",
         "backup_not_available": "Этот бот запущен не в AWS, поэтому /backup здесь не работает.",
         "backup_alert_failed": "⚠️ Ночная копия данных бота не удалась. AWS попробует ещё два раза в ближайшие минуты. Причина записана в журнале функции резервной копии.",
-        "backup_alert_missing": "⚠️ Ночной копии данных бота нет уже больше суток. Проверьте функцию резервной копии в AWS."
+        "backup_alert_missing": "⚠️ Ночной копии данных бота нет уже больше суток. Проверьте функцию резервной копии в AWS.",
+        "dbt_failed": "⚠️ dbt завершился с ошибкой. Не прошли: {names}. Подробности в журнале задания AWS Batch.",
+        "dbt_more_names": " и ещё {count}",
+        "dbt_failed_no_names": "⚠️ dbt завершился с ошибкой. Причина записана в журнале задания AWS Batch. Если журнала нет, она в статусе задания.",
+        "dbt_alert_missing": "⚠️ dbt не завершал работу уже больше 26 часов. Проверьте задания dbt в AWS Batch."
     }
 }
 
