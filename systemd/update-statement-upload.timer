@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the copy of main that uploads bank statements once a day
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

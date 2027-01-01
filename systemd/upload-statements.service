@@ -3,5 +3,5 @@ Description=Upload new bank statements to S3
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/dev/my_family_budget
+WorkingDirectory=%h/.local/share/my_family_budget/upload
 ExecStart=%h/.local/bin/uv run --no-sync python scripts/upload_statements.py

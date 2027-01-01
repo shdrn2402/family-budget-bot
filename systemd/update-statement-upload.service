@@ -1,0 +1,15 @@
+[Unit]
+Description=Update the copy of main that uploads bank statements
+# At most 4 attempts: the network may come up later than the login.
+StartLimitIntervalSec=1h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/my_family_budget/upload
+# A failed step stops the rest, and the uploads go on with the code that is there.
+ExecStart=/usr/bin/git pull --ff-only
+ExecStart=%h/.local/bin/uv sync --locked --no-dev
+ExecStart=/usr/bin/systemctl --user daemon-reload
+Restart=on-failure
+RestartSec=5min
