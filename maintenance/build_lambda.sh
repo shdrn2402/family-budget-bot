@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/maintenance.zip, the package of the backup and migration functions: the locked dependencies,
-# the code, the migrations, and pg_dump 18 with its libraries. Needs docker.
+# the code, the migrations, and pg_dump and pg_restore 18 with their libraries. Needs docker.
 # The binaries are for the Lambda runtime (Python 3.12, x86_64), whatever this machine runs.
 # boto3 is left out: the runtime has it.
 set -euo pipefail
@@ -35,8 +35,8 @@ SUMS
 docker run --rm --platform linux/amd64 --network none --env OWNER="$(id -u):$(id -g)" \
   --volume "$build/rpms:/rpms:ro" --volume "$build/package/pg:/pg" "$image" bash -euo pipefail -c '
     rpm --install --nodeps --nosignature /rpms/*.rpm
-    cp /usr/pgsql-18/bin/pg_dump /pg/
-    ldd /pg/pg_dump | awk "/=> \//{print \$3}" | grep -vE "/lib(c|m|resolv|dl|rt|pthread)\.so" | xargs cp -Lt /pg/lib
+    cp /usr/pgsql-18/bin/pg_dump /usr/pgsql-18/bin/pg_restore /pg/
+    ldd /pg/pg_dump /pg/pg_restore | awk "/=> \//{print \$3}" | grep -vE "/lib(c|m|resolv|dl|rt|pthread)\.so" | sort -u | xargs cp -Lt /pg/lib
     chown -R "$OWNER" /pg'
 
 find "$build/package" -type f -name '*.pyc' -delete
@@ -49,7 +49,7 @@ if (( size_mb >= max_mb )); then
   exit 1
 fi
 
-# `python3 -m zipfile` keeps the file modes, so pg_dump stays executable.
+# `python3 -m zipfile` keeps the file modes, so the programs stay executable.
 (cd "$build/package" && python3 -m zipfile -c "$archive" ./*)
 
 # The package is used as Lambda will: unpacked in the runtime's image, by a user without rights.
@@ -61,5 +61,6 @@ with zipfile.ZipFile(\"/maintenance.zip\") as z:
     z.extractall(\"/tmp/package\")
     for entry in z.infolist():
         os.chmod(\"/tmp/package/\" + entry.filename, entry.external_attr >> 16)"
-    /tmp/package/pg/pg_dump --version'
+    /tmp/package/pg/pg_dump --version
+    /tmp/package/pg/pg_restore --version'
 echo "dist/maintenance.zip: ${size_mb} MB unzipped, $(( $(stat -c %s "$archive") / 1048576 )) MB zipped"
