@@ -1,4 +1,5 @@
 """The settings of the bot's Lambda function and its package (no database)."""
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -8,10 +9,15 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from bot import webhook
-from bot.config import Config, without_pooler
+from botocore.exceptions import ClientError
+
+from bot import parameters, webhook
+from bot.config import Config, ConnectionStringError, without_pooler
+from maintenance import backup, migrate
 
 PREFIX = "/family-budget/prod/bot"
+URL_PARAMETER = "/family-budget/prod/neon/url"
+UNREACHABLE = "postgresql://someone:hidden@localhost:1/budget"
 
 
 @pytest.fixture
@@ -23,9 +29,11 @@ def ssm(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     monkeypatch.setattr(Config, "TELEGRAM_TOKEN", None)
     monkeypatch.setattr(Config, "ALLOWED_USER_IDS", [])
     webhook.load_settings.cache_clear()
+    parameters.read_parameter.cache_clear()
     with mock_aws():
         yield boto3.client("ssm")
     webhook.load_settings.cache_clear()
+    parameters.read_parameter.cache_clear()
 
 
 def test_the_token_and_the_users_come_from_the_parameter_store(ssm: Any) -> None:
@@ -36,6 +44,55 @@ def test_the_token_and_the_users_come_from_the_parameter_store(ssm: Any) -> None
     ssm.put_parameter(Name=f"{PREFIX}/allowed-user-ids", Value="42, 43", Type="SecureString")
     webhook.load_settings()
     assert (Config.TELEGRAM_TOKEN, Config.ALLOWED_USER_IDS) == ("123:abc", [42, 43])
+
+
+def _put_url(ssm: Any, value: str) -> None:
+    ssm.put_parameter(Name=URL_PARAMETER, Value=value, Type="SecureString", Overwrite=True)
+
+
+def test_the_connection_string_comes_from_the_parameter_store_once(ssm: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Config, "NEON_URL_PARAMETER", URL_PARAMETER)
+    monkeypatch.setattr(Config, "NEON_DATABASE_URL", "postgresql://other@elsewhere/other")  # the parameter wins
+    with pytest.raises(ClientError, match="ParameterNotFound"):
+        Config.db_conninfo()
+
+    # The failed read was not kept, the successful one is.
+    _put_url(ssm, "postgresql://me:pw@ep-x-pooler.neon.tech/budget")
+    assert "@ep-x-pooler.neon.tech/" in Config.db_conninfo()
+    _put_url(ssm, "postgresql://me:pw@changed/budget")
+    assert "host=ep-x.neon.tech" in Config.direct_db_conninfo()
+
+
+def test_without_the_parameters_name_the_parameter_store_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Config, "NEON_URL_PARAMETER", None)
+    monkeypatch.setattr(parameters, "read_parameter", lambda _: pytest.fail("asked"))
+    monkeypatch.setattr(Config, "NEON_DATABASE_URL", "postgresql://me:pw@neon/budget")
+    assert "@neon/" in Config.db_conninfo()
+    monkeypatch.setattr(Config, "NEON_DATABASE_URL", None)
+    monkeypatch.setattr(Config, "DB_HOST", "pgdatabase")
+    assert "host=pgdatabase" in Config.db_conninfo()
+
+
+@pytest.mark.parametrize(("value", "failure"), [
+    (None, "ClientError|ParameterNotFound"), (UNREACHABLE, "OperationalError"),
+    ("someone:hidden@localhost", "ConnectionStringError"),
+])
+def test_a_failed_read_or_connection_names_no_details(
+    value: str | None, failure: str, ssm: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(Config, "NEON_URL_PARAMETER", URL_PARAMETER)
+    monkeypatch.setattr("bot.db_migrate.time.sleep", lambda _: None)
+    if value:
+        _put_url(ssm, value)
+
+    with pytest.raises(migrate.MigrationError, match=failure) as migration:
+        migrate.handler({}, None)
+    with pytest.raises((backup.BackupError, ClientError, ConnectionStringError)) as nightly:
+        backup.handler({}, None)
+    assert backup.handler({"manual": True}, None) == {"ok": False}
+
+    text = f"{migration.value} {nightly.value} {caplog.text}"
+    assert "someone" not in text and "hidden" not in text and "localhost" not in text
 
 
 def test_the_webhook_secret_depends_on_the_token_and_fits_telegrams_rules() -> None:
@@ -54,6 +111,13 @@ def test_a_function_imports_nothing_its_package_does_not_have(module: str, forbi
     code = f"import sys, {module}; print([m for m in {forbidden} if m in sys.modules])"
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert result.stdout.strip() == "[]"
+
+
+def test_the_settings_do_not_need_boto3() -> None:
+    code = "import sys; from bot.config import Config; Config.db_conninfo(); print('boto3' in sys.modules)"
+    env = os.environ | {"NEON_URL_PARAMETER": "", "NEON_DATABASE_URL": "postgresql://me@localhost/budget"}
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env)
+    assert result.stdout.strip() == "False"
 
 
 @pytest.mark.parametrize("conninfo", [

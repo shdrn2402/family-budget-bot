@@ -13,7 +13,7 @@ from moto import mock_aws
 from sqlalchemy.engine import URL
 from telegram.request import HTTPXRequest
 
-from bot import webhook
+from bot import parameters, webhook
 from bot.config import Config
 from bot.services.backup import BackupResult
 from db import pool, transactions
@@ -357,6 +357,29 @@ def test_without_the_database_telegram_has_to_send_the_update_again(
 
     webhook.handler(request(update), None)
     assert len(_entries(seeded_url)) == 1
+
+
+def test_the_connection_string_is_read_from_the_parameter_store(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(name, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    monkeypatch.setattr(Config, "NEON_DATABASE_URL", None)
+    monkeypatch.setattr(Config, "NEON_URL_PARAMETER", "/test/neon/url")
+    parameters.read_parameter.cache_clear()
+    update = request(_text(1, "testcoffee testcash 25"))
+    with mock_aws():
+        with pytest.raises(webhook.DatabaseUnavailableError):  # no parameter: Telegram has to try again
+            webhook.handler(update, None)
+        assert telegram.sent() == []
+
+        boto3.client("ssm").put_parameter(Name="/test/neon/url", Value=conninfo, Type="SecureString")
+        webhook.handler(update, None)
+    parameters.read_parameter.cache_clear()
+    assert len(_entries(seeded_url)) == 1
+    assert conninfo not in caplog.text
 
 
 def test_a_broken_body_is_refused(telegram: FakeTelegram) -> None:

@@ -2,6 +2,7 @@ import os
 import re
 
 from dotenv import load_dotenv
+from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 # Load environment variables from .env file
@@ -16,11 +17,19 @@ def parse_user_ids(text: str) -> list[int]:
     return [int(uid.strip()) for uid in text.split(",") if uid.strip()]
 
 
+class ConnectionStringError(ValueError):
+    """The original message is left out: it may quote a part of the string."""
+
+
 class Config:
     TELEGRAM_TOKEN: str | None = os.getenv("TELEGRAM_TOKEN")
 
     # Telegram IDs allowed to use the bot (users not yet in the `users` table are registered on first use).
     ALLOWED_USER_IDS: list[int] = parse_user_ids(os.getenv("ALLOWED_USER_IDS", ""))
+
+    # The name of the Parameter Store parameter with the connection string (Neon). terraform/ sets it for
+    # the Lambda functions. When it is set, the settings below are not used.
+    NEON_URL_PARAMETER: str | None = os.getenv("NEON_URL_PARAMETER")
 
     # The whole connection string (Neon). When it is set, the DB_* parts are not used.
     NEON_DATABASE_URL: str | None = os.getenv("NEON_DATABASE_URL")
@@ -44,8 +53,16 @@ class Config:
     @classmethod
     def db_conninfo(cls) -> str:
         """libpq connection string for the bot's database (unset parts are left out)."""
-        if cls.NEON_DATABASE_URL:
-            return make_conninfo(cls.NEON_DATABASE_URL)
+        url = cls.NEON_DATABASE_URL
+        if cls.NEON_URL_PARAMETER:
+            from bot.parameters import read_parameter  # boto3 is not needed elsewhere
+
+            url = read_parameter(cls.NEON_URL_PARAMETER)
+        if url:
+            try:
+                return make_conninfo(url)
+            except ProgrammingError:
+                raise ConnectionStringError("The connection string is malformed") from None
         return make_conninfo(
             dbname=cls.DB_NAME, user=cls.DB_USER, password=cls.DB_PASSWORD, host=cls.DB_HOST, port=cls.DB_PORT
         )
