@@ -221,9 +221,9 @@ data "aws_iam_policy_document" "anonymize_statements_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "lambda:InvokeFunction"
+      "events:PutEvents"
     ]
-    resources = [aws_lambda_function.alert_bot.arn]
+    resources = [data.aws_cloudwatch_event_bus.default.arn]
   }
   statement {
     effect = "Allow"
@@ -279,7 +279,7 @@ resource "aws_lambda_function_event_invoke_config" "anonymize_statements" {
 
   destination_config {
     on_failure {
-      destination = aws_lambda_function.alert_bot.arn
+      destination = data.aws_cloudwatch_event_bus.default.arn
     }
   }
 
@@ -319,9 +319,9 @@ data "aws_iam_policy_document" "load_statements_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "lambda:InvokeFunction"
+      "events:PutEvents"
     ]
-    resources = [aws_lambda_function.alert_bot.arn]
+    resources = [data.aws_cloudwatch_event_bus.default.arn]
   }
   statement {
     effect = "Allow"
@@ -376,11 +376,11 @@ resource "aws_lambda_function_event_invoke_config" "load_statements" {
 
   destination_config {
     on_failure {
-      destination = aws_lambda_function.alert_bot.arn
+      destination = data.aws_cloudwatch_event_bus.default.arn
     }
 
     on_success {
-      destination = aws_lambda_function.alert_bot.arn
+      destination = data.aws_cloudwatch_event_bus.default.arn
     }
   }
 
@@ -411,6 +411,11 @@ resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
 }
 
 data "aws_caller_identity" "current" {}
+
+# The results of the statement functions go here. Who gets them is set by the rules at the end of this file.
+data "aws_cloudwatch_event_bus" "default" {
+  name = "default"
+}
 
 resource "aws_s3_object" "bot_zip" {
   bucket      = aws_s3_bucket.data_landing_zone.id
@@ -703,7 +708,8 @@ resource "aws_lambda_permission" "backup_bot" {
   source_arn    = aws_cloudwatch_event_rule.backup_bot.arn
 }
 
-# The alarms about the nightly copy and the results of the statement functions come here, and it writes in Telegram.
+# The alarms about the nightly copy come here directly, the results of the statement functions through EventBridge.
+# It writes in Telegram.
 data "aws_iam_policy_document" "alert_bot_assume_role" {
   statement {
     effect = "Allow"
@@ -1171,5 +1177,131 @@ resource "aws_batch_job_definition" "dbt" {
 
   timeout {
     attempt_duration_seconds = 900
+  }
+}
+
+# Starts the dbt job: the nightly schedule and the rule for a loaded statement.
+data "aws_iam_policy_document" "start_dbt_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com", "events.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+}
+
+resource "aws_iam_role" "start_dbt" {
+  name               = local.iam_start_dbt_name
+  assume_role_policy = data.aws_iam_policy_document.start_dbt_assume_role.json
+}
+
+data "aws_iam_policy_document" "start_dbt_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "batch:SubmitJob"
+    ]
+    resources = [
+      aws_batch_job_queue.dbt.arn,
+      # Without a revision and with any: the job is submitted by name, and AWS takes the latest one.
+      aws_batch_job_definition.dbt.arn_prefix,
+      "${aws_batch_job_definition.dbt.arn_prefix}:*"
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "start_dbt_policy" {
+  name   = local.iam_start_dbt_policy
+  role   = aws_iam_role.start_dbt.name
+  policy = data.aws_iam_policy_document.start_dbt_policy.json
+}
+
+# Right after the nightly copy (backup_schedule): Neon sleeps about 5 minutes after it,
+# so both fit in one wake-up. Change the two schedules together.
+resource "aws_scheduler_schedule" "dbt" {
+  name                         = local.scheduler_dbt_name
+  description                  = "Nightly dbt build"
+  schedule_expression          = var.dbt_schedule
+  schedule_expression_timezone = "UTC"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = "arn:aws:scheduler:::aws-sdk:batch:submitJob"
+    role_arn = aws_iam_role.start_dbt.arn
+    input = jsonencode({
+      JobName       = "${local.batch_dbt_name}-nightly"
+      JobQueue      = aws_batch_job_queue.dbt.arn
+      JobDefinition = aws_batch_job_definition.dbt.name
+    })
+  }
+}
+
+resource "aws_cloudwatch_event_rule" "statement_results" {
+  name        = local.eventbridge_statement_results_name
+  description = "Results of the statement functions, for the message in Telegram"
+
+  event_pattern = jsonencode({
+    source = ["lambda"]
+    detail-type = [
+      "Lambda Function Invocation Result - Success",
+      "Lambda Function Invocation Result - Failure"
+    ]
+    detail = {
+      requestContext = {
+        functionArn = concat(local.anonymize_statements_result_arns, local.load_statements_result_arns)
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "statement_results" {
+  rule = aws_cloudwatch_event_rule.statement_results.name
+  arn  = aws_lambda_function.alert_bot.arn
+  # Only the function's result, without the event around it: maintenance/alert.py expects it so.
+  input_path = "$.detail"
+}
+
+resource "aws_lambda_permission" "alert_bot_statement_results" {
+  statement_id  = "AllowExecutionFromEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.alert_bot.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.statement_results.arn
+}
+
+resource "aws_cloudwatch_event_rule" "statement_loaded" {
+  name        = local.eventbridge_statement_loaded_name
+  description = "A statement is in the database, dbt can run"
+
+  event_pattern = jsonencode({
+    source      = ["lambda"]
+    detail-type = ["Lambda Function Invocation Result - Success"]
+    detail = {
+      requestContext = {
+        functionArn = local.load_statements_result_arns
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "statement_loaded" {
+  rule     = aws_cloudwatch_event_rule.statement_loaded.name
+  arn      = aws_batch_job_queue.dbt.arn
+  role_arn = aws_iam_role.start_dbt.arn
+
+  batch_target {
+    job_definition = aws_batch_job_definition.dbt.name
+    job_name       = "${local.batch_dbt_name}-statement"
   }
 }

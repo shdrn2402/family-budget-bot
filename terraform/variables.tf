@@ -50,3 +50,9 @@ variable "backup_schedule" {
   description = "When the bot's data is copied to S3 (EventBridge schedule, UTC)"
   default     = "cron(0 1 * * ? *)"
 }
+
+variable "dbt_schedule" {
+  type        = string
+  description = "When dbt runs at night (EventBridge Scheduler, UTC); right after backup_schedule, change them together"
+  default     = "cron(2 1 * * ? *)"
+}

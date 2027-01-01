@@ -51,6 +51,22 @@ locals {
   batch_dbt_name             = "${var.project_name}-dbt-${var.environment}"
   ecr_dbt_name               = "${var.project_name}-dbt-${var.environment}"
 
+  iam_start_dbt_name                 = "${var.project_name}-start-dbt-${var.environment}"
+  iam_start_dbt_policy               = "${var.project_name}-start-dbt-policy-${var.environment}"
+  scheduler_dbt_name                 = "${var.project_name}-dbt-${var.environment}"
+  eventbridge_statement_results_name = "${var.project_name}-statement-results-${var.environment}"
+  eventbridge_statement_loaded_name  = "${var.project_name}-statement-loaded-${var.environment}"
+
+  # In a result Lambda names the function with its version, $LATEST here. The plain ARN is for safety.
+  anonymize_statements_result_arns = [
+    aws_lambda_function.anonymize_statements.arn,
+    "${aws_lambda_function.anonymize_statements.arn}:$LATEST"
+  ]
+  load_statements_result_arns = [
+    aws_lambda_function.load_statements.arn,
+    "${aws_lambda_function.load_statements.arn}:$LATEST"
+  ]
+
   # dbt takes the parts of the connection string one by one. The query string is left out:
   # dbt/profiles.yml sets sslmode itself. Terraform cannot decode %XX, see aws_ssm_parameter.neon_password.
   neon = regex(
