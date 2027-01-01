@@ -51,7 +51,11 @@ locals {
   batch_dbt_name             = "${var.project_name}-dbt-${var.environment}"
   ecr_dbt_name               = "${var.project_name}-dbt-${var.environment}"
 
+  iam_start_dbt_name                 = "${var.project_name}-start-dbt-${var.environment}"
+  iam_start_dbt_policy               = "${var.project_name}-start-dbt-policy-${var.environment}"
+  scheduler_dbt_name                 = "${var.project_name}-dbt-${var.environment}"
   eventbridge_statement_results_name = "${var.project_name}-statement-results-${var.environment}"
+  eventbridge_statement_loaded_name  = "${var.project_name}-statement-loaded-${var.environment}"
 
   # In a result Lambda names the function with its version, $LATEST here. The plain ARN is for safety.
   anonymize_statements_result_arns = [
