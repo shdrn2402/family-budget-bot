@@ -31,6 +31,12 @@ OTHER_RELATIONS = sql.SQL(
     "AND n.nspname !~ '^pg_' AND n.nspname <> ALL({schemas}) AND n.nspname || '.' || c.relname <> ALL({relations})"
 ).format(schemas=sql.Literal(list(BOT_SCHEMAS)), relations=sql.Literal([*BOT_TABLES, *BOT_SEQUENCES]))
 
+# What this transaction has written to them. A plain SQL copy could hold rows of any table.
+WRITTEN_RELATIONS = sql.SQL(
+    "SELECT FROM pg_catalog.pg_stat_xact_user_tables WHERE n_tup_ins + n_tup_upd + n_tup_del > 0 "
+    "AND schemaname !~ '^pg_' AND schemaname <> ALL({schemas}) AND schemaname || '.' || relname <> ALL({tables})"
+).format(schemas=sql.Literal(list(BOT_SCHEMAS)), tables=sql.Literal(list(BOT_TABLES)))
+
 CHECKS = sql.SQL(
     """
 DO $check$
@@ -61,6 +67,9 @@ BEGIN
     END IF;
     IF EXISTS ((TABLE pg_temp.others_before EXCEPT {others}) UNION ALL ({others} EXCEPT TABLE pg_temp.others_before)) THEN
         RAISE EXCEPTION 'Tables or views that are not the bot''s would change';
+    END IF;
+    IF EXISTS ({written}) THEN
+        RAISE EXCEPTION 'Rows that are not the bot''s would change';
     END IF;
 END
 $check$;
@@ -154,6 +163,7 @@ def _check_sql(expected: Contents | None) -> str:
         ledger=sql.Identifier(*LEDGER.split(".")),
         ledger_name=sql.Literal(LEDGER),
         others=OTHER_RELATIONS,
+        written=WRITTEN_RELATIONS,
     ).as_string(None)
 
 

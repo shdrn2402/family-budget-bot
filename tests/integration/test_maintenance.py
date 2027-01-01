@@ -291,6 +291,25 @@ def test_a_view_on_the_typed_entries_stops_the_replacement(source: URL, neon: UR
     assert _bot_data(neon) == before
 
 
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO raw.raw_leumi (file_name, row_number, date, description, parser_version) VALUES ('f', 9, now(), 'd', '1');",
+    "UPDATE raw.raw_bit SET amount = 0;",
+    "DELETE FROM raw.raw_isracard;",
+])
+def test_a_script_that_writes_to_the_statements_is_undone(
+    source: URL, neon: URL, tmp_path: Path, statement: str
+) -> None:
+    raw = _raw_state(neon)
+    script = gzip.decompress(_old_copy(source, tmp_path).read_bytes()).decode()
+    file = tmp_path / "other.sql"
+    end = "-- PostgreSQL database dump complete"
+    file.write_text(script[:script.rindex(end)] + f"{statement}\n{end}\n", encoding="utf-8")
+    with pytest.raises(ToolError, match="Rows that are not the bot's"):
+        restore(_conninfo(neon), file, None)
+    assert _is_empty(neon)
+    assert _raw_state(neon) == raw
+
+
 def test_typed_entries_alone_are_also_existing_data(source: URL, neon: URL, tmp_path: Path) -> None:
     file, contents = _archive(source, tmp_path)
     restore(_conninfo(neon), file, contents)
@@ -538,6 +557,33 @@ def test_a_requested_copy_is_the_same_and_leaves_the_nightly_ones_alone(
     assert manual == nightly
     with connect(neon) as conn:
         assert manual == read_contents(conn)
+
+
+def test_the_script_reads_a_copy_with_its_numbers_from_s3(
+    s3: Any, neon: URL, source: URL, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import restore_db
+
+    restore(_conninfo(neon), *_archive(source, tmp_path))
+    backup.handler({}, None)
+    first = s3.list_object_versions(Bucket=BUCKET, Prefix=backup.DAILY_KEY)["Versions"][0]["VersionId"]
+    with connect(neon) as conn:
+        conn.execute("DELETE FROM budget.transactions WHERE id = (SELECT max(id) FROM budget.transactions)")
+    backup.handler({}, None)
+    file = tmp_path / "copy"
+    for version, count in ((None, 4), (first, 5)):
+        contents = restore_db._download(backup.DAILY_KEY, version, None, file)
+        assert contents.row_counts["budget.transactions"] == count
+        backup.check_archive(file)
+
+    profiles = tmp_path / "credentials"  # the keys in the environment are not used then
+    profiles.write_text("[reader]\naws_access_key_id = reader-key\naws_secret_access_key = x\n")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(profiles))
+    used = []
+    session = boto3.Session
+    monkeypatch.setattr(boto3, "Session", lambda **options: used.append(session(**options)) or used[-1])
+    restore_db._download(backup.DAILY_KEY, None, "reader", file)
+    assert used[0].get_credentials().access_key == "reader-key"
 
 
 def test_a_failed_requested_copy_is_an_answer_and_not_an_error(s3: Any, neon: URL) -> None:

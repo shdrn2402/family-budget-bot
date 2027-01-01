@@ -9,6 +9,9 @@ the metadata of the object in S3, or next to a local file, in <file>.json. The o
 
 Existing bot data is replaced only with --replace, and saved to backups/ first.
 
+AWS keys in .env win over the profile in use, and they may not be allowed to read the copies: name a profile
+that is with --aws-profile.
+
 The target host must be named. The user, the password and the database come from NEON_DATABASE_URL, or from
 DB_* when it is not set; the host in them is not used.
 
@@ -43,8 +46,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--s3-key", help="a copy in the bucket, such as backups/bot_daily.dump")
-    source.add_argument("--file", type=Path, help="a local copy: .dump, .sql.gz or .sql")
+    source.add_argument("--file", type=Path, help="a local copy made by maintenance/backup.py: .dump or .sql.gz")
     parser.add_argument("--version-id", help="an older version of the object in S3")
+    parser.add_argument("--aws-profile", help="the profile of ~/.aws that may read the copies in S3")
     parser.add_argument("--host", required=True, help="the database server to restore into")
     parser.add_argument("--replace", action="store_true", help="delete the bot's data that is already there")
     parser.add_argument(
@@ -61,7 +65,7 @@ def main() -> None:
                 expected = _read_numbers(file)
             else:
                 file = Path(folder) / "copy"
-                expected = _download(args.s3_key, args.version_id, file)
+                expected = _download(args.s3_key, args.version_id, args.aws_profile, file)
             _restore(args, file, expected)
         except (RestoreError, BackupError, ToolError) as e:
             hint = " Use --replace to delete it first." if "already has" in str(e) else ""
@@ -104,9 +108,10 @@ def _restore(args: argparse.Namespace, file: Path, expected: Contents | None) ->
     _print_contents(restored)
 
 
-def _download(key: str, version_id: str | None, file: Path) -> Contents | None:
+def _download(key: str, version_id: str | None, profile: str | None, file: Path) -> Contents | None:
     version = {"VersionId": version_id} if version_id else {}
-    answer = boto3.client("s3").get_object(Bucket=Config.LANDING_BUCKET, Key=key, **version)
+    client = boto3.Session(profile_name=profile).client("s3")  # a named profile wins over keys in the environment
+    answer = client.get_object(Bucket=Config.LANDING_BUCKET, Key=key, **version)
     file.write_bytes(answer["Body"].read())
     return Contents.from_metadata(answer["Metadata"])
 
