@@ -412,7 +412,8 @@ resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
 
 data "aws_caller_identity" "current" {}
 
-# The results of the statement functions go here. Who gets them is set by the rules at the end of this file.
+# The results of the statement functions go here, and AWS sends its own events about alarms and Batch jobs.
+# Who gets them is set by the rules at the end of this file.
 data "aws_cloudwatch_event_bus" "default" {
   name = "default"
 }
@@ -708,8 +709,8 @@ resource "aws_lambda_permission" "backup_bot" {
   source_arn    = aws_cloudwatch_event_rule.backup_bot.arn
 }
 
-# The alarms about the nightly copy come here directly, the results of the statement functions through EventBridge.
-# It writes in Telegram.
+# Writes in Telegram. The rules at the end of this file pass it the alarms, the failed dbt jobs
+# and the results of the statement functions.
 data "aws_iam_policy_document" "alert_bot_assume_role" {
   statement {
     effect = "Allow"
@@ -749,6 +750,14 @@ data "aws_iam_policy_document" "alert_bot_policy" {
       "${aws_s3_bucket.data_landing_zone.arn}/source=*",
       "${aws_s3_bucket.data_landing_zone.arn}/anonymized/*"
     ]
+  }
+  # To read which dbt checks failed.
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:GetLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.batch.arn}:log-stream:*"]
   }
   statement {
     effect = "Allow"
@@ -802,7 +811,6 @@ resource "aws_cloudwatch_metric_alarm" "backup_bot_failed" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_lambda_function.alert_bot.arn]
 }
 
 # Counts the nightly copies that are in S3. A copy made by /backup has another key and does not count.
@@ -829,20 +837,6 @@ resource "aws_cloudwatch_metric_alarm" "backup_bot_missing" {
   threshold           = 1
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_lambda_function.alert_bot.arn]
-}
-
-resource "aws_lambda_permission" "alert_bot" {
-  for_each = {
-    Failed  = aws_cloudwatch_metric_alarm.backup_bot_failed.arn
-    Missing = aws_cloudwatch_metric_alarm.backup_bot_missing.arn
-  }
-
-  statement_id  = "AllowExecutionFrom${each.key}Alarm"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.alert_bot.function_name
-  principal     = "lambda.alarms.cloudwatch.amazonaws.com"
-  source_arn    = each.value
 }
 
 # Lets GitHub Actions sign in to AWS with short-lived tokens instead of keys.
@@ -1304,4 +1298,91 @@ resource "aws_cloudwatch_event_target" "statement_loaded" {
     job_definition = aws_batch_job_definition.dbt.name
     job_name       = "${local.batch_dbt_name}-statement"
   }
+}
+
+resource "aws_cloudwatch_event_rule" "dbt_failed" {
+  name        = local.eventbridge_dbt_failed_name
+  description = "A dbt job failed, for the message in Telegram"
+
+  event_pattern = jsonencode({
+    source      = ["aws.batch"]
+    detail-type = ["Batch Job State Change"]
+    detail = {
+      status   = ["FAILED"]
+      jobQueue = [aws_batch_job_queue.dbt.arn]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "dbt_failed" {
+  rule = aws_cloudwatch_event_rule.dbt_failed.name
+  arn  = aws_lambda_function.alert_bot.arn
+}
+
+resource "aws_lambda_permission" "alert_bot_dbt_failed" {
+  statement_id  = "AllowExecutionFromDbtFailedRule"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.alert_bot.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.dbt_failed.arn
+}
+
+# Counts the dbt runs that came to the end, with errors or without: dbt_failed tells about the errors.
+resource "aws_cloudwatch_log_metric_filter" "dbt_finished" {
+  name           = local.metric_dbt_finished_name
+  log_group_name = aws_cloudwatch_log_group.batch.name
+  pattern        = "\"Done. PASS=\""
+
+  metric_transformation {
+    name      = local.metric_dbt_finished_name
+    namespace = var.project_name
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "dbt_missing" {
+  alarm_name          = local.alarm_dbt_missing_name
+  alarm_description   = "dbt has not finished for 26 hours."
+  namespace           = aws_cloudwatch_log_metric_filter.dbt_finished.metric_transformation[0].namespace
+  metric_name         = aws_cloudwatch_log_metric_filter.dbt_finished.metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 26
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+}
+
+# The alarms have no actions of their own: this rule passes them on.
+resource "aws_cloudwatch_event_rule" "alarms" {
+  name        = local.eventbridge_alarms_name
+  description = "Alarms about the nightly copy and dbt, for the message in Telegram"
+
+  event_pattern = jsonencode({
+    source      = ["aws.cloudwatch"]
+    detail-type = ["CloudWatch Alarm State Change"]
+    resources = [
+      aws_cloudwatch_metric_alarm.backup_bot_failed.arn,
+      aws_cloudwatch_metric_alarm.backup_bot_missing.arn,
+      aws_cloudwatch_metric_alarm.dbt_missing.arn
+    ]
+    detail = {
+      state = {
+        value = ["ALARM"]
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "alarms" {
+  rule = aws_cloudwatch_event_rule.alarms.name
+  arn  = aws_lambda_function.alert_bot.arn
+}
+
+resource "aws_lambda_permission" "alert_bot_alarms" {
+  statement_id  = "AllowExecutionFromAlarmsRule"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.alert_bot.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.alarms.arn
 }

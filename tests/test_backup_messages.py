@@ -1,4 +1,4 @@
-"""/backup calls the backup function; alarms about the nightly copy become a Telegram message (no database)."""
+"""/backup calls the backup function; alarms about the nightly copy and dbt become a Telegram message (no database)."""
 import io
 import json
 import logging
@@ -80,31 +80,37 @@ def requests(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[urllib.request.Re
         yield sent
 
 
-def _alarm(name: str, previous: str = "OK") -> dict[str, Any]:
-    return {
-        "source": "aws.cloudwatch",
-        "alarmData": {
-            "alarmName": f"family-budget-{name}-prod", "state": {"value": "ALARM"}, "previousState": {"value": previous},
-        },
+def _alarm(name: str, previous: str = "OK", direct: bool = False) -> dict[str, Any]:
+    alarm = {
+        "alarmName": f"family-budget-{name}-prod", "state": {"value": "ALARM"}, "previousState": {"value": previous},
     }
+    if direct:  # how CloudWatch itself calls a function
+        return {"source": "aws.cloudwatch", "alarmData": alarm}
+    return {"source": "aws.cloudwatch", "detail-type": "CloudWatch Alarm State Change", "detail": alarm}
 
 
-@pytest.mark.parametrize(("alarm", "text"), [
-    (_alarm("backup-bot-failed"), "backup_alert_failed"),
-    (_alarm("backup-bot-failed", "INSUFFICIENT_DATA"), "backup_alert_failed"),
-    (_alarm("backup-bot-missing"), "backup_alert_missing"),
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize(("name", "previous", "text"), [
+    ("backup-bot-failed", "OK", "backup_alert_failed"),
+    ("backup-bot-failed", "INSUFFICIENT_DATA", "backup_alert_failed"),
+    ("backup-bot-missing", "OK", "backup_alert_missing"),
+    ("dbt-missing", "OK", "dbt_alert_missing"),
 ])
 def test_an_alarm_is_a_message_to_the_admin_only(
-    requests: list[urllib.request.Request], alarm: dict[str, Any], text: str
+    requests: list[urllib.request.Request], name: str, previous: str, text: str, direct: bool
 ) -> None:
-    assert alert.handler(alarm, None) == {"sent": True}
+    assert alert.handler(_alarm(name, previous, direct), None) == {"sent": True}
     [request] = requests
     assert request.full_url == f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     assert json.loads(request.data) == {"chat_id": 1001, "text": get_text(text, "ru")}
 
 
-def test_a_new_alarm_that_has_not_seen_a_copy_yet_is_silent(requests: list[urllib.request.Request]) -> None:
-    assert alert.handler(_alarm("backup-bot-missing", "INSUFFICIENT_DATA"), None) == {"sent": False}
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize("name", ["backup-bot-missing", "dbt-missing"])
+def test_a_new_alarm_that_has_not_seen_a_run_yet_is_silent(
+    requests: list[urllib.request.Request], name: str, direct: bool
+) -> None:
+    assert alert.handler(_alarm(name, "INSUFFICIENT_DATA", direct), None) == {"sent": False}
     assert requests == []
 
 

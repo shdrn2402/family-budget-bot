@@ -6,7 +6,7 @@ from typing import Any
 import yaml
 
 from bot.parameters import TOKEN_PARAMETER, USER_IDS_PARAMETER
-from maintenance.alert import MISSING_ALARM
+from maintenance.alert import BATCH_LOG_GROUP, DBT_MISSING_ALARM, LOG_END, MISSING_ALARM
 from maintenance.backup import DAILY_KEY, MANUAL_KEY, WEEKLY_KEY
 
 ROOT: Path = Path(__file__).resolve().parent.parent
@@ -131,7 +131,13 @@ def test_names_match_terraform() -> None:
         assert f'"lambda/{package}"' in main
     for prefix, key in (("daily", DAILY_KEY), ("weekly", WEEKLY_KEY), ("manual", MANUAL_KEY)):
         assert key.startswith(re.search(rf's3_backup_{prefix}_prefix +?= "(.+)"', names).group(1))
-    assert f"{MISSING_ALARM}-${{var.environment}}" in names
+    for alarm in (MISSING_ALARM, DBT_MISSING_ALARM):
+        assert f'"${{var.project_name}}-{alarm}-${{var.environment}}"' in names
+    assert DBT_MISSING_ALARM not in MISSING_ALARM and MISSING_ALARM not in DBT_MISSING_ALARM
+    assert f'"\\"{LOG_END}\\""' in main
+    # maintenance/alert.py finds the log of a dbt job by the name of its queue.
+    assert f'"{BATCH_LOG_GROUP.format(queue="${local.batch_dbt_name}")}"' in main
+    assert re.search(r'"aws_batch_job_queue" "dbt" {\n  name +?= local\.batch_dbt_name\n', main)
     assert '"\\"Wrote ${local.s3_backup_daily_prefix}\\""' in main  # the log line of maintenance/backup.py
     assert "\"Wrote %s:" in (ROOT / "maintenance" / "backup.py").read_text(encoding="utf-8")
     functions = ("bot.webhook", "maintenance.migrate", "maintenance.backup", "maintenance.alert")
