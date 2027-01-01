@@ -1,7 +1,7 @@
 name: Deploy dbt
 
 # Builds the dbt image and puts it into AWS. It does not run dbt: the job is started
-# by hand (README, "dbt Container").
+# by hand in the AWS Batch queue family-budget-dbt-prod.
 #
 # Runs from main. The role's trust policy (terraform/main.tf) allows the same branch;
 # change both together.
