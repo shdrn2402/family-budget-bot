@@ -931,12 +931,73 @@ data "aws_iam_policy_document" "github_lambda_deploy_policy" {
     ]
     resources = local.ssm_bot_parameter_arns
   }
+  # To push the dbt image. Signing in to ECR cannot be limited to one repository.
+  statement {
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:InitiateLayerUpload",
+      "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload",
+      "ecr:PutImage",
+      "ecr:BatchGetImage"
+    ]
+    resources = [aws_ecr_repository.dbt.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "github_lambda_deploy_policy" {
   name   = local.iam_github_lambda_deploy_policy
   role   = aws_iam_role.github_lambda_deploy.name
   policy = data.aws_iam_policy_document.github_lambda_deploy_policy.json
+}
+
+resource "aws_ecr_repository" "dbt" {
+  name = local.ecr_dbt_name
+
+  # Basic scanning, free of charge.
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "dbt" {
+  repository = aws_ecr_repository.dbt.name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep the last 3 images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 3
+        }
+        action = { type = "expire" }
+      }
+    ]
+  })
+}
+
+# The password from neon_database_url, for the dbt job only.
+resource "aws_ssm_parameter" "neon_password" {
+  name  = local.ssm_neon_password_name
+  type  = "SecureString"
+  tier  = "Standard"
+  value = local.neon.password
+
+  lifecycle {
+    precondition {
+      condition     = !strcontains("${local.neon.user}${local.neon.password}", "%")
+      error_message = "The user or the password in neon_database_url is percent-encoded: dbt would get it undecoded."
+    }
+  }
 }
 
 data "aws_vpc" "default" {
@@ -954,7 +1015,8 @@ data "aws_subnets" "default" {
   }
 }
 
-# The jobs only call out: HTTPS for the image and the logs.
+# The jobs only call out: HTTPS for the image, the password and the logs, 5432 for Neon.
+# The description below is out of date: changing it would replace the group, which is in use.
 resource "aws_security_group" "batch" {
   name        = local.security_group_batch_name
   description = "AWS Batch jobs: outgoing HTTPS only"
@@ -964,6 +1026,14 @@ resource "aws_security_group" "batch" {
     description = "HTTPS"
     from_port   = 443
     to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  # Neon has no fixed addresses.
+  egress {
+    description = "PostgreSQL"
+    from_port   = 5432
+    to_port     = 5432
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
@@ -1006,6 +1076,26 @@ data "aws_iam_policy_document" "batch_execution_policy" {
     ]
     resources = ["${aws_cloudwatch_log_group.batch.arn}:*"]
   }
+  statement {
+    effect    = "Allow"
+    actions   = ["ssm:GetParameters"]
+    resources = [aws_ssm_parameter.neon_password.arn]
+  }
+  # Signing in to ECR cannot be limited to one repository.
+  statement {
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:BatchGetImage"
+    ]
+    resources = [aws_ecr_repository.dbt.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "batch_execution_policy" {
@@ -1038,19 +1128,28 @@ resource "aws_batch_job_queue" "dbt" {
   }
 }
 
-# An empty job that shows whether the queue runs one job at a time.
-resource "aws_batch_job_definition" "queue_probe" {
-  name                  = local.batch_queue_probe_name
+resource "aws_batch_job_definition" "dbt" {
+  name                  = local.batch_dbt_name
   type                  = "container"
   platform_capabilities = ["FARGATE"]
 
   container_properties = jsonencode({
-    image            = "public.ecr.aws/docker/library/busybox:1.37.0"
-    command          = ["sh", "-c", "date -u '+start %Y-%m-%dT%H:%M:%SZ'; sleep 60; date -u '+end %Y-%m-%dT%H:%M:%SZ'"]
+    image = "${aws_ecr_repository.dbt.repository_url}:latest"
+    # The image starts dbt. Without a target dbt would build into dbt_dev.
+    command          = ["build", "--target", "prod"]
     executionRoleArn = aws_iam_role.batch_execution.arn
     resourceRequirements = [
       { type = "VCPU", value = "1" },
       { type = "MEMORY", value = "2048" }
+    ]
+    environment = [
+      { name = "DB_HOST", value = local.neon.host },
+      { name = "DB_PORT", value = coalesce(local.neon.port, "5432") },
+      { name = "DB_NAME", value = local.neon.database },
+      { name = "DB_USER", value = local.neon.user }
+    ]
+    secrets = [
+      { name = "DB_PASSWORD", valueFrom = aws_ssm_parameter.neon_password.arn }
     ]
     # There is no NAT gateway: without a public IP the image cannot be pulled.
     networkConfiguration = {
@@ -1061,7 +1160,7 @@ resource "aws_batch_job_definition" "queue_probe" {
       options = {
         "awslogs-group"         = aws_cloudwatch_log_group.batch.name
         "awslogs-region"        = var.aws_region
-        "awslogs-stream-prefix" = "queue-probe"
+        "awslogs-stream-prefix" = "dbt"
       }
     }
   })
@@ -1071,6 +1170,6 @@ resource "aws_batch_job_definition" "queue_probe" {
   }
 
   timeout {
-    attempt_duration_seconds = 300
+    attempt_duration_seconds = 900
   }
 }

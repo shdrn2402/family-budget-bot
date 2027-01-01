@@ -35,7 +35,7 @@ output "batch_job_queue_name" {
   value       = aws_batch_job_queue.dbt.name
 }
 
-output "batch_queue_probe_name" {
-  description = "Job definition of the queue probe"
-  value       = aws_batch_job_definition.queue_probe.name
+output "batch_job_definition_name" {
+  description = "Job definition that runs dbt build for prod"
+  value       = aws_batch_job_definition.dbt.name
 }

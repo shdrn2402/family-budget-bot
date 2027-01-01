@@ -49,7 +49,15 @@ locals {
   iam_batch_execution_name   = "${var.project_name}-batch-execution-${var.environment}"
   iam_batch_execution_policy = "${var.project_name}-batch-execution-policy-${var.environment}"
   batch_dbt_name             = "${var.project_name}-dbt-${var.environment}"
-  batch_queue_probe_name     = "${var.project_name}-queue-probe-${var.environment}"
+  ecr_dbt_name               = "${var.project_name}-dbt-${var.environment}"
+
+  # dbt takes the parts of the connection string one by one. The query string is left out:
+  # dbt/profiles.yml sets sslmode itself. Terraform cannot decode %XX, see aws_ssm_parameter.neon_password.
+  neon = regex(
+    "^postgres(?:ql)?://(?P<user>[^:@/]+):(?P<password>[^@]+)@(?P<host>[^:/?]+)(?::(?P<port>[0-9]+))?/(?P<database>[^?]+)",
+    var.neon_database_url
+  )
+  ssm_neon_password_name = "/${var.project_name}/${var.environment}/neon/password"
 
   common_tags = {
     Project     = var.project_name

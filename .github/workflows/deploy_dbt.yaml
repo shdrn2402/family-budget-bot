@@ -1,0 +1,84 @@
+name: Deploy dbt
+
+# Builds the dbt image and puts it into AWS. It does not run dbt: the job is started
+# by hand in the AWS Batch queue family-budget-dbt-prod.
+#
+# Runs from main. The role's trust policy (terraform/main.tf) allows the same branch;
+# change both together.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "dbt/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/deploy_dbt.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a running one is never cancelled halfway.
+concurrency:
+  group: deploy-dbt
+  cancel-in-progress: false
+
+jobs:
+  deploy-dbt:
+    name: Build and Deploy dbt
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for the OIDC token that AWS checks
+    env:
+      ROLE_ARN: ${{ secrets.AWS_LAMBDA_DEPLOY_ROLE_ARN }}
+      AWS_REGION: eu-central-1
+      # Same name as in terraform/locals.tf: <project_name>-<name>-<environment>.
+      REPOSITORY: family-budget-dbt-prod
+      IMAGE: family-budget-dbt:${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Without provenance one push is one image in ECR, and the rule that keeps
+      # the last 3 images counts correctly.
+      - name: Build the image
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false --load \
+            -f dbt/Dockerfile -t "$IMAGE" .
+
+      # Reads the whole project. It needs no database, so the values are made up.
+      - name: Check the image
+        run: |
+          docker run --rm --network none \
+            -e DB_HOST=db.invalid -e DB_NAME=test -e DB_USER=test -e DB_PASSWORD=test \
+            "$IMAGE" parse --target prod
+
+      # Without the role there is nowhere to push; that is not a failure.
+      - name: Check that the AWS role is set up
+        run: |
+          if [[ -z "$ROLE_ARN" ]]; then
+            echo "::notice::AWS_LAMBDA_DEPLOY_ROLE_ARN is not set, nothing was deployed. Set it and re-run this job."
+          fi
+
+      # The role ARN is a secret and the account ID is masked: the logs are public.
+      - name: Sign in to AWS
+        if: env.ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      # The job in AWS Batch takes `latest`; the commit tag shows what it was built from.
+      - name: Push the image
+        if: env.ROLE_ARN != ''
+        run: |
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          for tag in "$GITHUB_SHA" latest; do
+            docker tag "$IMAGE" "$registry/$REPOSITORY:$tag"
+            docker push --quiet "$registry/$REPOSITORY:$tag"
+          done
