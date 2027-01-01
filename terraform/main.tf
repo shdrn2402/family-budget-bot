@@ -160,7 +160,7 @@ data "aws_iam_policy_document" "data_loader_policy" {
     actions = [
       "s3:PutObject"
     ]
-    resources = ["${aws_s3_bucket.data_landing_zone.arn}/*"]
+    resources = ["${aws_s3_bucket.data_landing_zone.arn}/source=*"]
   }
 }
 
