@@ -82,6 +82,17 @@ A separate workflow, `deploy_lambda.yaml`, runs on pushes to `develop` that chan
 
 The workflow signs in to AWS through an IAM role (OIDC), so the repository holds no AWS keys; the role ARN is in the `AWS_LAMBDA_DEPLOY_ROLE_ARN` secret. Without that secret the package is only built. After the first upload Terraform leaves the package alone.
 
+### dbt Container
+The dbt models (`dbt/`) run in AWS Batch on Fargate, one job at a time. The workflow `deploy_dbt.yaml` runs on pushes to `main` that change `dbt/` or the dependencies. It builds `dbt/Dockerfile`, checks that dbt can read the project, and pushes the image to a private ECR repository. It does not run dbt.
+
+Start `dbt build --target prod` by hand:
+
+```bash
+aws batch submit-job --region eu-central-1 --job-name dbt-build --job-queue family-budget-dbt-prod --job-definition family-budget-dbt-prod
+```
+
+The output is in CloudWatch: `aws logs tail /aws/batch/family-budget-dbt-prod --region eu-central-1 --follow`. The job gets the database password from the AWS Parameter Store, where Terraform puts it from `neon_database_url`.
+
 > [!NOTE]
 > Don't put `[skip ci]` in commit messages or PR titles. It skips the whole pipeline, including **Run Tests**, which branch protection requires, so the PR can't be merged. Docs-only changes are detected automatically and don't deploy.
 
