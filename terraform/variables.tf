@@ -17,7 +17,7 @@ variable "environment" {
 
 variable "noncurrent_version_retention_days" {
   type        = number
-  description = "Days a replaced or deleted object version stays restorable in the landing bucket"
+  description = "Days a replaced or deleted object version stays restorable in the landing bucket; statements are kept forever"
   default     = 90
 }
 

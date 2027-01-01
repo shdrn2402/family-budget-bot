@@ -41,16 +41,13 @@ resource "aws_s3_bucket_versioning" "data_landing_zone_versioning" {
 resource "aws_s3_bucket_lifecycle_configuration" "data_landing_zone_lifecycle" {
   bucket = aws_s3_bucket.data_landing_zone.id
 
+  # Old versions of the statements (source=*) have no rule that deletes them: they are small, and an
+  # overwritten or deleted statement must stay restorable.
   rule {
-    id     = "expire-old-versions"
+    id     = "clean-up-leftovers"
     status = "Enabled"
 
     filter {}
-
-    # Applies only to replaced versions; current objects never expire.
-    noncurrent_version_expiration {
-      noncurrent_days = var.noncurrent_version_retention_days
-    }
 
     expiration {
       expired_object_delete_marker = true
@@ -100,6 +97,46 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_landing_zone_lifecycle" {
 
     noncurrent_version_expiration {
       noncurrent_days = 1
+    }
+  }
+
+  # These rules apply only to replaced or deleted versions; current objects never expire.
+  rule {
+    id     = "expire-old-lambda-packages"
+    status = "Enabled"
+
+    filter {
+      prefix = "lambda/"
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_retention_days
+    }
+  }
+
+  rule {
+    id     = "expire-old-anonymized-copies"
+    status = "Enabled"
+
+    filter {
+      prefix = "anonymized/"
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_retention_days
+    }
+  }
+
+  rule {
+    id     = "expire-old-backups"
+    status = "Enabled"
+
+    filter {
+      prefix = "backups/"
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.noncurrent_version_retention_days
     }
   }
 
