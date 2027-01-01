@@ -221,9 +221,9 @@ data "aws_iam_policy_document" "anonymize_statements_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "lambda:InvokeFunction"
+      "events:PutEvents"
     ]
-    resources = [aws_lambda_function.alert_bot.arn]
+    resources = [data.aws_cloudwatch_event_bus.default.arn]
   }
   statement {
     effect = "Allow"
@@ -279,7 +279,7 @@ resource "aws_lambda_function_event_invoke_config" "anonymize_statements" {
 
   destination_config {
     on_failure {
-      destination = aws_lambda_function.alert_bot.arn
+      destination = data.aws_cloudwatch_event_bus.default.arn
     }
   }
 
@@ -319,9 +319,9 @@ data "aws_iam_policy_document" "load_statements_policy" {
   statement {
     effect = "Allow"
     actions = [
-      "lambda:InvokeFunction"
+      "events:PutEvents"
     ]
-    resources = [aws_lambda_function.alert_bot.arn]
+    resources = [data.aws_cloudwatch_event_bus.default.arn]
   }
   statement {
     effect = "Allow"
@@ -376,11 +376,11 @@ resource "aws_lambda_function_event_invoke_config" "load_statements" {
 
   destination_config {
     on_failure {
-      destination = aws_lambda_function.alert_bot.arn
+      destination = data.aws_cloudwatch_event_bus.default.arn
     }
 
     on_success {
-      destination = aws_lambda_function.alert_bot.arn
+      destination = data.aws_cloudwatch_event_bus.default.arn
     }
   }
 
@@ -411,6 +411,11 @@ resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
 }
 
 data "aws_caller_identity" "current" {}
+
+# The results of the statement functions go here. Who gets them is set by the rules at the end of this file.
+data "aws_cloudwatch_event_bus" "default" {
+  name = "default"
+}
 
 resource "aws_s3_object" "bot_zip" {
   bucket      = aws_s3_bucket.data_landing_zone.id
@@ -703,7 +708,8 @@ resource "aws_lambda_permission" "backup_bot" {
   source_arn    = aws_cloudwatch_event_rule.backup_bot.arn
 }
 
-# The alarms about the nightly copy and the results of the statement functions come here, and it writes in Telegram.
+# The alarms about the nightly copy come here directly, the results of the statement functions through EventBridge.
+# It writes in Telegram.
 data "aws_iam_policy_document" "alert_bot_assume_role" {
   statement {
     effect = "Allow"
@@ -1172,4 +1178,37 @@ resource "aws_batch_job_definition" "dbt" {
   timeout {
     attempt_duration_seconds = 900
   }
+}
+
+resource "aws_cloudwatch_event_rule" "statement_results" {
+  name        = local.eventbridge_statement_results_name
+  description = "Results of the statement functions, for the message in Telegram"
+
+  event_pattern = jsonencode({
+    source = ["lambda"]
+    detail-type = [
+      "Lambda Function Invocation Result - Success",
+      "Lambda Function Invocation Result - Failure"
+    ]
+    detail = {
+      requestContext = {
+        functionArn = concat(local.anonymize_statements_result_arns, local.load_statements_result_arns)
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "statement_results" {
+  rule = aws_cloudwatch_event_rule.statement_results.name
+  arn  = aws_lambda_function.alert_bot.arn
+  # Only the function's result, without the event around it: maintenance/alert.py expects it so.
+  input_path = "$.detail"
+}
+
+resource "aws_lambda_permission" "alert_bot_statement_results" {
+  statement_id  = "AllowExecutionFromEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.alert_bot.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.statement_results.arn
 }
