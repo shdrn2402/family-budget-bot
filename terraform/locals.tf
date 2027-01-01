@@ -79,6 +79,7 @@ locals {
     var.neon_database_url
   )
   ssm_neon_password_name = "/${var.project_name}/${var.environment}/neon/password"
+  ssm_neon_url_name      = "/${var.project_name}/${var.environment}/neon/url"
 
   common_tags = {
     Project     = var.project_name
