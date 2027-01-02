@@ -1,6 +1,7 @@
 """Spending without a category, from the dbt table `intermediate.int_uncategorized`, and the choice for one purchase.
 
 dbt rebuilds its table at night and after a loaded statement, so rows that got a category since then are left out here.
+`app.uncategorized_reported` remembers who was already told about which of them (report_keys).
 """
 from psycopg import AsyncConnection
 
@@ -14,6 +15,17 @@ _OPEN_ROWS = """
         listed.item_name,
         listed.rule_name,
         listed.voucher,
+        -- The same after the statement is loaded again, unlike spending_id. Each payment of a purchase in instalments
+        -- has its own voucher, and one of them is enough to know the purchase.
+        coalesce
+        (
+            nullif(array_remove(listed.purchase_vouchers, NULL), '{}'),
+            ARRAY[concat_ws
+            (
+                '|', listed.source, listed.spending_date, trim_scale(listed.amount),
+                coalesce(listed.rule_name, listed.item_name)
+            )]
+        ) AS report_keys,
         ledger.id AS ledger_id
     FROM intermediate.int_uncategorized AS listed
     LEFT JOIN LATERAL
@@ -68,6 +80,62 @@ async def get_open(conn: AsyncConnection, key: str) -> dict | None:
     """One of these rows, or None if it has a category by now or is not in the table any more."""
     cur = await conn.execute(f"SELECT * FROM ({_OPEN_ROWS}) AS open_rows WHERE key = %s LIMIT 1;", (key,))
     return await cur.fetchone()
+
+
+async def list_unreported(conn: AsyncConnection, user_id: int, *, everyone: bool) -> list[dict]:
+    """The open purchases this person was not told about yet, newest first, one row per purchase: everyone's or only
+    their own. The caller's transaction keeps other runs waiting, so two at once do not tell the same twice."""
+    await conn.execute("LOCK TABLE app.uncategorized_reported IN EXCLUSIVE MODE;")
+    cur = await conn.execute(
+        f"""
+        SELECT open_rows.*
+        FROM ({_OPEN_ROWS}) AS open_rows
+        WHERE NOT EXISTS
+        (
+            SELECT FROM app.uncategorized_reported AS reported
+            WHERE reported.user_id = %(user_id)s AND reported.key = ANY(open_rows.report_keys)
+        )
+        AND
+        (
+            %(everyone)s
+            OR open_rows.spending_id IN
+            (
+                -- dbt names a person after their first card, see own_cards in stg_manual.sql.
+                SELECT spending_id
+                FROM marts.spending
+                WHERE spent_by =
+                (
+                    SELECT name->>'en' FROM budget.accounts
+                    WHERE type = 'card' AND owner_id = %(user_id)s
+                    ORDER BY id
+                    LIMIT 1
+                )
+            )
+        )
+        ORDER BY spending_date DESC, spending_id;
+        """,
+        {"user_id": user_id, "everyone": everyone},
+    )
+    purchases: list[dict] = []
+    seen: set[str] = set()
+    for row in await cur.fetchall():
+        if seen.isdisjoint(row["report_keys"]):
+            purchases.append(row)
+        seen.update(row["report_keys"])
+    return purchases
+
+
+async def mark_reported(conn: AsyncConnection, user_id: int, purchases: list[dict]) -> None:
+    """Remember that this person was told about these rows of list_unreported."""
+    keys = [key for purchase in purchases for key in purchase["report_keys"]]
+    await conn.execute(
+        """
+        INSERT INTO app.uncategorized_reported (user_id, key)
+        SELECT %s, unnest(%s::text[])
+        ON CONFLICT DO NOTHING;
+        """,
+        (user_id, keys),
+    )
 
 
 async def set_purchase_category(conn: AsyncConnection, voucher: str, category_id: int) -> None:

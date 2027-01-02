@@ -7,8 +7,10 @@ again unless it gets a 2xx answer in time:
   otherwise the retry would save what the user has already sent again;
 - a copy of an update that is already saved: ignored (db/updates.py).
 
-A call without an HTTP request comes from somebody with rights to the function in AWS. It manages the
-webhook: {"task": "set_webhook", "url": "https://..."}, {"task": "delete_webhook"}, {"task": "webhook_info"}.
+A call without an HTTP request comes from somebody with rights to the function in AWS:
+- {"task": "set_webhook", "url": "https://..."}, {"task": "delete_webhook"}, {"task": "webhook_info"} manage the webhook;
+- {"task": "report_uncategorized"} tells about the new purchases without a category. If a message is not sent,
+  the call fails, and when it was asynchronous, Lambda tries again.
 """
 import asyncio
 import base64
@@ -16,6 +18,8 @@ import hashlib
 import hmac
 import json
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Any
 
@@ -26,6 +30,7 @@ from telegram.request import HTTPXRequest
 
 from bot.application import ALLOWED_UPDATES, register_handlers
 from bot.config import Config
+from bot.handlers.uncategorized import report_new
 from bot.parameters import read_parameters
 from db import pool
 
@@ -98,23 +103,32 @@ async def _get_application() -> Application:
     return _application
 
 
-async def _process(payload: dict[str, Any]) -> None:
-    application = await _get_application()
-    # A pool per call, for the same reason. Opening it also wakes the database up.
+@asynccontextmanager
+async def _open_database() -> AsyncIterator[None]:
+    """A pool per call: connections break while Lambda is frozen. Opening it also wakes the database up."""
     try:
         await pool.open_pool(Config.db_conninfo(), max_size=2, timeout=DATABASE_TIMEOUT_SECONDS)
     except Exception as e:
         logger.error("The database is not available: %s", type(e).__name__)
         raise DatabaseUnavailableError(type(e).__name__) from None
     try:
-        await application.process_update(Update.de_json(payload, application.bot))
+        yield
     finally:
         await pool.close_pool()
+
+
+async def _process(payload: dict[str, Any]) -> None:
+    application = await _get_application()
+    async with _open_database():
+        await application.process_update(Update.de_json(payload, application.bot))
 
 
 async def _manage(event: dict[str, Any]) -> dict[str, Any]:
     bot = (await _get_application()).bot
     task = event.get("task")
+    if task == "report_uncategorized":
+        async with _open_database():
+            return {"sent": await report_new(bot)}
     if task == "set_webhook":
         # Updates that came while the bot was off are kept.
         await bot.set_webhook(

@@ -2,23 +2,35 @@
 
 Buttons: unc_page:<page>, unc_tx:<key>:<page>, unc_cat:<key>:<category>:<page>, and for the choice
 unc_shop or unc_one with the same parts as unc_cat. <key> is the one of db/uncategorized.py.
+
+report_new sends the new ones without being asked, with the same buttons. bot/webhook.py calls it.
 """
+import logging
 from html import escape
 
 from psycopg import AsyncConnection
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from bot.config import Config
 from bot.handlers.common import check_access
 from bot.handlers.keyboards import category_rows, translated
 from bot.services.expense import resolve_amount_sign
 from bot.texts import get_text
 from db import categories, merchant_rules, pool, raw_bot, transactions, uncategorized
 
+logger = logging.getLogger(__name__)
+
 PAGE_SIZE = 5
 NAME_LENGTH = 30  # a longer name would push the amount out of the button
+REPORT_SIZE = 10  # buttons with purchases in one report
+REPORT_LANGUAGE = "ru"  # nobody has written to the bot, so the reader's language is not known
 
 Screen = tuple[str, InlineKeyboardMarkup | None]
+
+
+class ReportError(RuntimeError):
+    """Somebody did not get the message. The original error is left out: it may quote the bot's token."""
 
 
 async def uncategorized_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -58,6 +70,49 @@ async def uncategorized_callback_handler(update: Update, context: ContextTypes.D
     # The block above has committed, so the choice is saved before we say so.
     text, markup = screen
     await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
+
+
+async def report_new(bot: Bot) -> int:
+    """Tell about the new purchases without a category, each person once. Returns the number of messages.
+
+    The admin, the first allowed user, gets everyone's purchases, the others only their own. If a message fails,
+    the others are still sent, and the next call repeats only the failed one.
+    """
+    sent = failed = 0
+    for user_id in dict.fromkeys(Config.ALLOWED_USER_IDS):
+        try:
+            sent += await _report_to(bot, user_id, is_admin=user_id == Config.ALLOWED_USER_IDS[0])
+        except Exception as e:
+            logger.error("A report about new purchases was not sent: %s", type(e).__name__)
+            failed += 1
+    if failed:
+        raise ReportError(f"Not sent: {failed}, sent: {sent}")
+    return sent
+
+
+async def _report_to(bot: Bot, user_id: int, *, is_admin: bool) -> bool:
+    """False if there is nothing new for this person."""
+    # One transaction: if the message is not accepted, nothing is remembered.
+    async with pool.connection() as conn:
+        if not await uncategorized.is_ready(conn):
+            return False
+        purchases = await uncategorized.list_unreported(conn, user_id, everyone=is_admin)
+        if not purchases:
+            return False
+        keyboard = [
+            [InlineKeyboardButton(_label(purchase), callback_data=f"unc_tx:{purchase['key']}:0")]
+            for purchase in purchases[:REPORT_SIZE]
+        ]
+        if is_admin:
+            whole_list = get_text("uncategorized_whole_list", REPORT_LANGUAGE)
+            keyboard.append([InlineKeyboardButton(whole_list, callback_data="unc_page:0")])
+        await bot.send_message(
+            user_id, get_text("uncategorized_new", REPORT_LANGUAGE, count=str(len(purchases))),
+            reply_markup=InlineKeyboardMarkup(keyboard), disable_notification=True,
+        )
+        await uncategorized.mark_reported(conn, user_id, purchases)
+    logger.info("Sent a report about new purchases without a category: %d", len(purchases))
+    return True
 
 
 async def _list_screen(conn: AsyncConnection, lang: str, page: int, notice: str | None = None) -> Screen:

@@ -1412,6 +1412,35 @@ resource "aws_lambda_permission" "alert_bot_dbt_failed" {
   source_arn    = aws_cloudwatch_event_rule.dbt_failed.arn
 }
 
+resource "aws_cloudwatch_event_rule" "dbt_succeeded" {
+  name        = local.eventbridge_dbt_succeeded_name
+  description = "A dbt job succeeded, the bot can tell about new purchases without a category"
+
+  event_pattern = jsonencode({
+    source      = ["aws.batch"]
+    detail-type = ["Batch Job State Change"]
+    detail = {
+      status   = ["SUCCEEDED"]
+      jobQueue = [aws_batch_job_queue.dbt.arn]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "dbt_succeeded" {
+  rule = aws_cloudwatch_event_rule.dbt_succeeded.name
+  arn  = aws_lambda_function.bot.arn
+  # The task is in bot/webhook.py.
+  input = jsonencode({ task = "report_uncategorized" })
+}
+
+resource "aws_lambda_permission" "bot_dbt_succeeded" {
+  statement_id  = "AllowExecutionFromDbtSucceededRule"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.bot.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.dbt_succeeded.arn
+}
+
 # Counts the dbt runs that came to the end, with errors or without: dbt_failed tells about the errors.
 resource "aws_cloudwatch_log_metric_filter" "dbt_finished" {
   name           = local.metric_dbt_finished_name
