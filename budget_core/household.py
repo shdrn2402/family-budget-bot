@@ -11,6 +11,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from budget_core.categorize import whole_words
+
 AccountType = Literal["card", "cash", "transit"]
 AccountRole = Literal["bank", "shared_cash", "transit", "default_card"]
 MatchType = Literal["exact", "contains", "legacy"]
@@ -67,7 +69,7 @@ class MerchantName(_Entry):
     Names are tried in file order; the first match wins.
     """
 
-    pattern: str = Field(min_length=1)  # a regular expression, searched in the cleaned name
+    pattern: str = Field(min_length=1)  # a regular expression, searched as whole words in the cleaned name
     canonical_name: str = Field(min_length=1)
 
     @field_validator("pattern")
@@ -75,6 +77,7 @@ class MerchantName(_Entry):
     def _is_a_regex(cls, pattern: str) -> str:
         try:
             re.compile(pattern)
+            re.compile(whole_words(pattern))  # as it is used: "(?i)" works only at the very start
         except re.error as e:
             raise ValueError(f"not a valid regular expression: {e}") from e
         return pattern
@@ -103,7 +106,8 @@ class Household(_Entry):
             "account role": [a.role for a in self.accounts],
             "account alias": [alias for a in self.accounts for alias in a.aliases],
             "merchant rule (pattern and amount band)": [
-                (r.pattern, r.min_abs_amount, r.max_abs_amount) for r in self.merchant_rules
+                # The database keeps the patterns in upper case.
+                (r.pattern.strip().upper(), r.min_abs_amount, r.max_abs_amount) for r in self.merchant_rules
             ],
             "merchant name pattern": [n.pattern for n in self.merchant_names],
         }

@@ -29,9 +29,11 @@ def resolve_amount_sign(amount: float, parent_id: int | None) -> float:
     else:
         return -abs(amount)
 
-async def resolve_category_from_alias(item_name: str, conn: psycopg.AsyncConnection) -> Optional[int]:
-    """Find the category of a typed item name (app.merchant_rules)."""
-    return await merchant_rules.find_category(conn, item_name.lower().strip())
+async def resolve_category_from_alias(
+    item_name: str, comment: str | None, conn: psycopg.AsyncConnection
+) -> Optional[int]:
+    """Find the category of a typed entry (app.merchant_rules)."""
+    return await merchant_rules.find_category(conn, item_name, comment)
 
 @dataclass(frozen=True)
 class TypedMessage:
@@ -47,7 +49,7 @@ async def save_expense_item(
     """
     Saves a checked entry: as it was typed (raw_bot) and in the ledger. The caller owns the transaction.
     Identifies income vs expense by the category.
-    Returns {"id": int, "db_amount": float, "status": str}.
+    Returns {"id": int, "category_id": int | None, "db_amount": float, "status": str}.
     """
     await raw_bot.insert_entry(
         conn,
@@ -91,6 +93,7 @@ async def save_expense_item(
 
     return {
         "id": tx_id,
+        "category_id": category_id,
         "db_amount": db_amount,
         "status": status
     }

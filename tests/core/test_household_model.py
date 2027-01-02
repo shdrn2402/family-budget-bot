@@ -33,15 +33,16 @@ def test_aliases_are_stored_in_lower_case() -> None:
         (lambda d: d["accounts"][1].update(card_last4="1111"), "1 duplicate card_last4"),
         (lambda d: d["accounts"][1].update(role="bank"), "1 duplicate account role"),
         (lambda d: d["accounts"][1].update(aliases=["bank"]), "1 duplicate account alias"),
-        (lambda d: d["merchant_rules"].append({"pattern": "CAFE DEMO", "category": 18}),
+        (lambda d: d["merchant_rules"].append({"pattern": "cafe demo ", "category": 18}),
          "1 duplicate merchant rule"),
         (lambda d: d["accounts"][0].update(card_last4="11a1"), "String should match pattern"),
         (lambda d: d["accounts"][0].update(role="savings"), "Input should be"),
         (lambda d: d["merchant_rules"][2].update(max_abs_amount=50), "min_abs_amount must be below"),
         (lambda d: d["merchant_names"][0].update(pattern="(unclosed"), "not a valid regular expression"),
+        (lambda d: d["merchant_names"][0].update(pattern="(?i)demo"), "not a valid regular expression"),
         (lambda d: d["accounts"][0].update(colour="red"), "Extra inputs are not permitted"),
     ],
-    ids=["card", "role", "alias", "rule", "digits", "role-name", "band", "regex", "unknown-field"],
+    ids=["card", "role", "alias", "rule", "digits", "role-name", "band", "regex", "regex-flag", "unknown-field"],
 )
 def test_invalid_files_are_rejected(change, message: str) -> None:
     data = _example()

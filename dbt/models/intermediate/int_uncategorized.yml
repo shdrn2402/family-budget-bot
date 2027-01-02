@@ -1,0 +1,55 @@
+version: 2
+
+models:
+  - name: int_uncategorized
+    description: >-
+      Spending without a category, one row per row of marts.spending without one, with what the bot needs to give
+      it a category (/uncategorized). Names of Bit recipients are only here, not in the marts.
+      A table, so it is as fresh as the last dbt run: the bot itself leaves out what got a category since then.
+    columns:
+      - name: spending_id
+        description: Key of the row in marts.spending.
+        data_tests:
+          - unique
+          - not_null
+      - name: spending_date
+        description: Date the expense counts on.
+        data_tests:
+          - not_null
+      - name: amount
+        description: Amount in shekels. Negative for an expense, positive for a refund.
+        data_tests:
+          - not_null
+      - name: source
+        description: Where the expense comes from, as in marts.spending. The fees of cash withdrawals always have a category.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['card', 'bank', 'cash', 'waiting_entry']
+      - name: item_name
+        description: Name to show, the one in marts.spending, or the recipient of a Bit payment if it is known.
+        data_tests:
+          - not_null
+      - name: rule_name
+        description: >-
+          Name a rule in app.merchant_rules must have to give this row a category, in upper case. For a Bit payment
+          with a known recipient the recipient, for another card purchase the shop or, without one, the merchant of the
+          statement, for a bank transfer its description, for a typed entry its name. Empty for a Bit payment whose
+          recipient is not known: all of them have the same text, so a rule would catch every one.
+      - name: voucher
+        description: >-
+          Key for app.purchase_categories, the voucher of the Isracard statement without leading zeros.
+          Only for card purchases.
+      - name: purchase_vouchers
+        description: >-
+          Vouchers of all payments of the same purchase, this one included. Each payment of a purchase in instalments
+          has its own. Only for card purchases.
+      - name: transaction_id
+        description: Id in budget.transactions, only for typed entries older than raw.raw_bot.
+      - name: user_id
+        description: Who typed the entry. With message_id and item_no it is the key in raw.raw_bot. Only for typed entries.
+      - name: message_id
+        description: Message with the entry. Empty for entries older than raw.raw_bot.
+      - name: item_no
+        description: Number of the entry in the message. Empty for entries older than raw.raw_bot.

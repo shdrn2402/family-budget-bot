@@ -37,7 +37,7 @@ class MerchantRule:
 
 @dataclass(frozen=True)
 class MerchantName:
-    pattern: str  # a regular expression, searched in the cleaned name
+    pattern: str  # a regular expression, searched as whole words in the cleaned name
     canonical_name: str
 
 
@@ -63,6 +63,11 @@ def clean_leumi_name(name: str) -> str:
     return clean if len(clean) > 1 else ""
 
 
+def whole_words(pattern: str) -> str:
+    """The pattern of a merchant name without matches inside a word. The same is in int_purchase_categories in dbt."""
+    return rf"\b(?:{pattern})\b"
+
+
 def clean_name(name: str | None, names: Sequence[MerchantName] = ()) -> str:
     """The merchant name a statement line is matched on."""
     if name is None or (isinstance(name, float) and name != name) or not name:  # None, NaN or empty
@@ -82,7 +87,7 @@ def clean_name(name: str | None, names: Sequence[MerchantName] = ()) -> str:
 
     # The household's normalization (brand spellings, branches...): the first match wins.
     for merchant in names:
-        if re.search(merchant.pattern, clean):
+        if re.search(whole_words(merchant.pattern), clean):
             return merchant.canonical_name
 
     for suffix in LEGAL_SUFFIXES:

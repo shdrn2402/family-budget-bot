@@ -460,3 +460,17 @@ def test_the_webhook_is_managed_by_a_direct_call(telegram: FakeTelegram) -> None
     assert webhook.handler({"task": "delete_webhook"}, None)["url"] == ""
     with pytest.raises(ValueError):
         webhook.handler({"task": "something"}, None)
+
+
+def test_income_saved_by_its_words_is_not_reported_without_a_category(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL
+) -> None:
+    """The entry gets "Other Income" when it is saved, so the answer must not say that the category is missing."""
+    webhook.handler(request(_text(1, "премия testcash 500, nosuchitem testcash 5")), None)
+
+    with connect(seeded_url) as conn:
+        assert conn.execute("SELECT amount, category_id FROM budget.transactions ORDER BY id").fetchall() == [
+            (500, 13), (-5, None)
+        ]
+    income, unknown, *_ = telegram.sent()[0]["text"].split("\n")
+    assert income.startswith("✅ премия: +500.00 ₪") and unknown.startswith("❓ nosuchitem: -5.00 ₪")

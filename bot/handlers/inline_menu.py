@@ -4,8 +4,9 @@ from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from psycopg import AsyncConnection
 from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
+from bot.handlers.keyboards import category_rows
 from bot.services.expense import resolve_amount_sign
-from db import categories, merchant_rules, pool, raw_bot, transactions
+from db import categories, merchant_rules, pool, raw_bot, transactions, uncategorized
 
 from bot.texts import get_text
 from budget_core.categorize import clean_name
@@ -14,11 +15,8 @@ logger = logging.getLogger(__name__)
 
 BIT_TEXT = re.compile(r"BIT\b", re.IGNORECASE)  # "BIT" may follow a Hebrew prefix without a space
 
-async def _change_shop_rule(conn: AsyncConnection, tx: dict, category_id: int) -> bool:
-    """
-    Future statements from this shop get the category, and so do the user's rows without one.
-    Returns False if the shop's rules by amount come first.
-    """
+async def _change_shop_rule(conn: AsyncConnection, tx: dict, category_id: int) -> None:
+    """Future statements from this shop get the category, and so do the user's rows without one."""
     description = tx['description'] or ''
     # A Bit transfer has the same text for everyone, so it's learned with its comment.
     if tx['source_type'] == 'import_xls' and not BIT_TEXT.search(description):
@@ -29,11 +27,11 @@ async def _change_shop_rule(conn: AsyncConnection, tx: dict, category_id: int) -
                 if clean_name(row['description'], names) == shop
             ]
             await transactions.fill_category(conn, same_shop, category_id)
-            return await merchant_rules.set_shop_category(conn, shop, category_id)
+            await merchant_rules.set_shop_category(conn, shop, category_id)
+            return
 
     if alias_name := f"{description} {tx['comment'] or ''}".strip():
         await merchant_rules.learn(conn, alias_name, category_id, tx['user_id'])
-    return True
 
 
 async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -72,6 +70,12 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         elif data.startswith("stmt:"):
             from bot.handlers.document import statement_callback_handler
             await statement_callback_handler(update, context)
+            return
+
+        # 1d. Spending without a category
+        elif data.startswith("unc_"):
+            from bot.handlers.uncategorized import uncategorized_callback_handler
+            await uncategorized_callback_handler(update, context)
             return
 
         # 2. Main Edit Menu (List of transactions)
@@ -191,32 +195,9 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             async with pool.connection() as conn:
                 leaves = await categories.list_leaves(conn)
 
-            keyboard = []
-            row = []
-            current_parent = None
-
-            for cat in leaves:
-                # get parent name
-                p_name_dict = cat['parent_name']
-                p_name = p_name_dict.get(lang, p_name_dict.get('ru', p_name_dict.get('en', 'Unknown')))
-                
-                if p_name != current_parent:
-                    if row:
-                        keyboard.append(row)
-                        row = []
-                    # Add parent separator
-                    keyboard.append([InlineKeyboardButton(f"--- {p_name.upper()} ---", callback_data="ignore")])
-                    current_parent = p_name
-                    
-                name_dict = cat['name']
-                cat_name = name_dict.get(lang, name_dict.get('ru', name_dict.get('en', 'Unknown')))
-                row.append(InlineKeyboardButton(cat_name, callback_data=f"save_cat:{tx_id}:{cat['id']}:{tx_ids_str}:{page}"))
-                if len(row) == 2:
-                    keyboard.append(row)
-                    row = []
-            if row:
-                keyboard.append(row)
-                
+            keyboard = category_rows(
+                leaves, lang, lambda category_id: f"save_cat:{tx_id}:{category_id}:{tx_ids_str}:{page}"
+            )
             keyboard.append([InlineKeyboardButton("⬅️ " + get_text("cancel", user_lang), callback_data=f"edit_tx:{tx_id}:{tx_ids_str}:{page}")])
             await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(keyboard))
             
@@ -236,7 +217,6 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             lang = user_lang or "ru"
             cat_id_int = int(cat_id)
             whole_shop = scope == "cat_shop"
-            rule_applies = True
 
             async with pool.connection() as conn:
                 tx = await transactions.get(conn, int(tx_id))
@@ -246,15 +226,17 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                     if whole_shop:
                         entry = await transactions.set_category(conn, tx['id'], cat_id_int, new_amount)
                         await raw_bot.add_action(conn, entry, raw_bot.Action.SET_CATEGORY_SHOP, cat_id)
-                        rule_applies = await _change_shop_rule(conn, tx, cat_id_int)
+                        await _change_shop_rule(conn, tx, cat_id_int)
+                        # As the manual category in the ledger, an earlier choice in /uncategorized gives way.
+                        if tx['voucher']:
+                            await uncategorized.clear_purchase_category(conn, tx['voucher'])
                     else:
                         entry = await transactions.set_manual_category(conn, tx['id'], cat_id_int, new_amount)
                         await raw_bot.add_action(conn, entry, raw_bot.Action.SET_CATEGORY, cat_id)
+                        if tx['voucher']:
+                            await uncategorized.set_purchase_category(conn, tx['voucher'], cat_id_int)
 
-            if not whole_shop:
-                confirm_text = get_text("category_saved_one", lang)
-            else:
-                confirm_text = get_text("category_saved_shop" if rule_applies else "category_saved_shop_by_amount", lang)
+            confirm_text = get_text("category_saved_shop" if whole_shop else "category_saved_one", lang)
             await context.bot.send_message(chat_id=update.effective_chat.id, text=confirm_text)
             
             # Go back to transaction actions

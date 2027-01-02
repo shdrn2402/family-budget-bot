@@ -69,6 +69,15 @@ def test_a_normalized_name_keeps_its_legal_suffix_and_skips_suffix_removal() -> 
     assert clean_name('GLOBALPAY בע"מ', NAMES) == "GLOBALPAY"
 
 
+def test_a_name_pattern_counts_only_as_separate_words() -> None:
+    """#68 fixed: a brand inside another word is not this brand. Every part of "a|b" is a word of its own."""
+    assert clean_name("XMEGAMARTX STORE", NAMES) == "XMEGAMARTX STORE"
+    assert clean_name("MEGAMARTS", NAMES) == "MEGAMARTS"
+    assert clean_name("THE MEGAMART STORE", NAMES) == "MEGAMART"
+    assert clean_name("במגה מרט", NAMES) == "במגה מרט"
+    assert clean_name("DEMOLITION", NAMES) == "DEMOLITION"
+
+
 # --- Matching -----------------------------------------------------------------------------------
 
 def test_exact_rules_and_unknown_names() -> None:
@@ -116,9 +125,9 @@ def test_current_behaviour_partial_match_works_both_ways_with_no_minimum_length(
 
 
 def test_current_behaviour_learned_rules_match_through_the_reverse_direction() -> None:
-    """#66: the inline menu stores the raw description in lower case, digits included. A later line
+    """#66: the inline menu stores the raw description, digits included. A later line
     only matches because its cleaned name ('WOLT TLV') is inside that stored pattern."""
-    learned = legacy({"wolt tlv 1234": RESTAURANTS})
+    learned = legacy({"WOLT TLV 1234": RESTAURANTS})
     assert clean_name("WOLT TLV 5678") == "WOLT TLV"
     assert categorize("WOLT TLV 5678", -10.0, learned) == RESTAURANTS
     assert categorize("TLV", -10.0, learned) == RESTAURANTS  # any name inside the pattern
@@ -131,9 +140,8 @@ def test_current_behaviour_contains_rules_beat_learned_rules_and_match_inside_wo
     assert categorize("GASCOOKER", -80.0, rules) == SNACKS
 
 
-def test_current_behaviour_brand_patterns_match_anywhere_and_digits_are_dropped() -> None:
-    """#68: a normalization pattern without '^' matches anywhere in the name; every digit is removed."""
-    assert clean_name("XMEGAMARTX STORE", NAMES) == "MEGAMART"
+def test_current_behaviour_digits_are_dropped() -> None:
+    """#68: every digit is removed on purpose, so the branches of one chain have one name."""
     assert clean_name("7-ELEVEN") == "ELEVEN"
     assert clean_name("123456") == ""
     assert categorize("123456", -10.0, legacy({"123456": 1})) is None  # an all-digit name is never categorized

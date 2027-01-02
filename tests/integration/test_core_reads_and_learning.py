@@ -83,7 +83,7 @@ async def test_learning_saves_the_alias_and_categorizes_matching_rows_of_that_us
         someone_elses: None,                    # only the given user's rows
         unrelated: None,
     }
-    assert await _aliases_since(db, last_alias) == {"coffee": CATEGORY_RESTAURANTS}  # stored lower-cased
+    assert await _aliases_since(db, last_alias) == {"COFFEE": CATEGORY_RESTAURANTS}  # stored in upper case
 
 
 async def test_learning_uses_the_description_plus_comment_key(
@@ -98,7 +98,7 @@ async def test_learning_uses_the_description_plus_comment_key(
     await merchant_rules.learn(db, "Transfer Alice", CATEGORY_INTERNAL_TRANSFER, household.user_id)
 
     assert await _categories(db) == {to_alice: CATEGORY_INTERNAL_TRANSFER, to_bob: None}
-    assert await _aliases_since(db, last_alias) == {"transfer alice": CATEGORY_INTERNAL_TRANSFER}
+    assert await _aliases_since(db, last_alias) == {"TRANSFER ALICE": CATEGORY_INTERNAL_TRANSFER}
 
 
 async def test_relearning_an_alias_moves_it_to_the_new_category(
@@ -108,20 +108,27 @@ async def test_relearning_an_alias_moves_it_to_the_new_category(
     await merchant_rules.learn(db, "Coffee", CATEGORY_RESTAURANTS, household.user_id)
     await merchant_rules.learn(db, "Coffee", CATEGORY_SALARY, household.user_id)
 
-    assert await _aliases_since(db, last_alias) == {"coffee": CATEGORY_SALARY}
+    assert await _aliases_since(db, last_alias) == {"COFFEE": CATEGORY_SALARY}
 
 
-async def test_current_behaviour_learning_matches_substrings(
+async def test_learning_fills_only_rows_with_exactly_this_text(
     db: psycopg.AsyncConnection, household: Household
 ) -> None:
-    """
-    Known problem: matching is ILIKE '%alias%', so learning "Coffee" also categorizes any
-    uncategorized row that merely contains it (e.g. "Coffee Machine Repair").
-    """
-    exact = await _insert(db, household, user_id=household.user_id, description="Coffee")
+    """#44 fixed: "Coffee" is not a part of "Coffee Machine Repair"."""
+    exact = await _insert(db, household, user_id=household.user_id, description=" COFFEE", comment="with Alice")
     containing = await _insert(db, household, user_id=household.user_id, description="Coffee Machine Repair")
+    with_comment = await _insert(db, household, user_id=household.user_id, description="Lunch", comment="Coffee")
     await db.commit()
 
-    assert await merchant_rules.learn(db, "Coffee", CATEGORY_RESTAURANTS, household.user_id) == 2
+    assert await merchant_rules.learn(db, "Coffee", CATEGORY_RESTAURANTS, household.user_id) == 1
 
-    assert await _categories(db) == {exact: CATEGORY_RESTAURANTS, containing: CATEGORY_RESTAURANTS}
+    assert await _categories(db) == {exact: CATEGORY_RESTAURANTS, containing: None, with_comment: None}
+
+
+async def test_a_name_has_one_rule_in_any_case(db: psycopg.AsyncConnection, household: Household) -> None:
+    """#42 fixed: learning used to add a lower-case rule next to the upper-case one of a statement."""
+    last_alias = await _last_alias_id(db)
+    await merchant_rules.set_shop_category(db, "Bakery ", CATEGORY_RESTAURANTS)
+    await merchant_rules.learn(db, "bakery", CATEGORY_SALARY, household.user_id)
+
+    assert await _aliases_since(db, last_alias) == {"BAKERY": CATEGORY_SALARY}

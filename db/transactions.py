@@ -42,9 +42,15 @@ async def list_by_ids(conn: AsyncConnection, ids: list[int]) -> list[dict]:
 
 
 async def get(conn: AsyncConnection, tx_id: int) -> dict | None:
-    """One row (id, user_id, amount, description, comment, category_id, source_type), or None."""
+    """
+    One row (id, user_id, amount, description, comment, category_id, source_type, voucher), or None.
+    The voucher is the key for app.purchase_categories, only for a purchase of an Isracard statement.
+    """
     cur = await conn.execute(
-        "SELECT id, user_id, amount, description, comment, category_id, source_type FROM transactions WHERE id = %s;",
+        "SELECT id, user_id, amount, description, comment, category_id, source_type, "
+        "CASE WHEN starts_with(external_id, 'isracard_') "
+        "THEN nullif(ltrim(substr(external_id, length('isracard_') + 1), '0'), '') END AS voucher "
+        "FROM transactions WHERE id = %s;",
         (tx_id,),
     )
     return await cur.fetchone()
@@ -143,6 +149,26 @@ async def fill_category(conn: AsyncConnection, ids: list[int], category_id: int)
     await conn.execute(
         "UPDATE transactions SET category_id = %s WHERE id = ANY(%s) AND category_id IS NULL;", (category_id, ids)
     )
+
+
+async def fill_category_by_name(
+    conn: AsyncConnection, name: str, category_id: int, user_id: int | None = None
+) -> int:
+    """
+    Give the automatic category to the rows of one user, or of everyone, that have none and whose whole text
+    (the description, or the description with the comment) is this name in any case. Returns their number.
+    """
+    cur = await conn.execute(
+        """
+        UPDATE transactions
+        SET category_id = %s
+        WHERE category_id IS NULL
+          AND (%s::bigint IS NULL OR user_id = %s)
+          AND upper(btrim(%s)) IN (upper(btrim(description)), upper(btrim(concat_ws(' ', description, comment))));
+        """,
+        (category_id, user_id, user_id, name),
+    )
+    return cur.rowcount
 
 
 async def set_manual_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> dict | None:

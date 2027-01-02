@@ -71,18 +71,28 @@ async def test_any_error_returns_only_the_errors(db: psycopg.AsyncConnection, ho
 
 
 async def test_the_category_comes_from_the_item_name(db: psycopg.AsyncConnection, household: Household) -> None:
-    assert await resolve_category_from_alias("testcoffee", db) == CATEGORY_RESTAURANTS
-    assert await resolve_category_from_alias("nosuchitem", db) is None
+    assert await resolve_category_from_alias("testcoffee", None, db) == CATEGORY_RESTAURANTS
+    assert await resolve_category_from_alias("nosuchitem", None, db) is None
 
 
-async def test_current_behaviour_category_lookup_is_case_sensitive(
+async def test_the_category_is_found_in_any_case(db: psycopg.AsyncConnection, household: Household) -> None:
+    """#42 fixed: a typed name finds the rule learned from a statement ('TESTMERCHANT')."""
+    assert await resolve_category_from_alias("testmerchant", None, db) == CATEGORY_RESTAURANTS
+    assert await resolve_category_from_alias(" TestMerchant ", "", db) == CATEGORY_RESTAURANTS
+
+
+async def test_a_rule_for_the_name_with_the_comment_comes_first(
     db: psycopg.AsyncConnection, household: Household
 ) -> None:
-    """
-    Known problem: manual entry looks up the lower-cased item name, but aliases learned from
-    statements are stored upper-case (e.g. 'TESTMERCHANT'), so they never match here.
-    """
-    assert await resolve_category_from_alias("testmerchant", db) is None
+    """The same order as in stg_manual in dbt, whatever the priority of the rules."""
+    await db.execute(
+        "INSERT INTO app.merchant_rules (pattern, category_id, priority) VALUES ('TESTCOFFEE WITH ALICE', %s, 200)",
+        (CATEGORY_SALARY,),
+    )
+
+    assert await resolve_category_from_alias("testcoffee", "with Alice", db) == CATEGORY_SALARY
+    assert await resolve_category_from_alias("testcoffee", "with Bob", db) == CATEGORY_RESTAURANTS
+    assert await resolve_category_from_alias("testcoffee", None, db) == CATEGORY_RESTAURANTS
 
 
 # --- Saving ----------------------------------------------------------------------------

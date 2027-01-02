@@ -145,7 +145,7 @@ async def test_inline_menu_flow_creates_exactly_one_composite_alias(
 
     await _inline_menu_category_change(url, transaction_id)
 
-    assert _aliases(url) == [f"{DESCRIPTION} {COMMENT}".lower()]
+    assert _aliases(url) == [f"{DESCRIPTION} {COMMENT}".upper()]
 
 
 def test_downgrade_restores_the_baseline_schema(create_database: Callable[[], URL]) -> None:

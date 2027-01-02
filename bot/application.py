@@ -4,13 +4,14 @@ import logging
 from telegram import Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
-from bot.handlers.admin import backup_handler, uncategorized_handler
+from bot.handlers.admin import backup_handler
 from bot.handlers.common import start_handler
 from bot.handlers.document import document_handler
 from bot.handlers.errors import error_handler
 from bot.handlers.expense import expense_message_handler
 from bot.handlers.history import history_handler
 from bot.handlers.inline_menu import inline_menu_handler
+from bot.handlers.uncategorized import uncategorized_handler
 from bot.handlers.voice import voice_message_handler
 
 # httpx logs every request URL at INFO. Telegram API URLs contain the bot token,

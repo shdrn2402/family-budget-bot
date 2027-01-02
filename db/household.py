@@ -76,7 +76,7 @@ async def apply(conn: AsyncConnection, household: Household) -> Counter:
         cur = await conn.execute(
             """
             INSERT INTO app.merchant_rules (pattern, category_id, match_type, min_abs_amount, max_abs_amount, priority)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (upper(btrim(%s)), %s, %s, %s, %s, %s)
             ON CONFLICT (pattern, min_abs_amount, max_abs_amount) DO UPDATE SET
                 category_id = EXCLUDED.category_id, match_type = EXCLUDED.match_type,
                 priority = EXCLUDED.priority, updated_at = now()

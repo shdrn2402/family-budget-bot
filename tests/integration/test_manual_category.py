@@ -145,20 +145,38 @@ async def test_a_bit_transfer_is_learned_with_its_comment(
     await _press(f"cat_shop:{tx_id}:{CATEGORY_SWEETS}:{tx_id}:")
 
     rules = await _rules(db)
-    assert rules["העברה בbit alice"] == CATEGORY_SWEETS
+    assert rules["העברה בBIT ALICE"] == CATEGORY_SWEETS
     assert "העברה בBIT" not in rules
 
 
-async def test_the_user_is_told_when_rules_by_amount_come_first(
-    db: psycopg.AsyncConnection, household: Household
+@pytest.mark.parametrize("scope, expected", [("cat_one", [("77", CATEGORY_SWEETS), ("88", 19)]), ("cat_shop", [("88", 19)])])
+async def test_a_later_choice_replaces_the_one_from_uncategorized(
+    db: psycopg.AsyncConnection, household: Household, open_pool: None, scope: str, expected: list[tuple[str, int]]
 ) -> None:
-    await db.execute(
-        "INSERT INTO app.merchant_rules (pattern, category_id, match_type, min_abs_amount) "
-        "VALUES ('FUEL', %s, 'contains', 100)", (CATEGORY_RESTAURANTS,)
-    )
+    """dbt puts app.purchase_categories before the ledger, so the choice made there must follow."""
+    tx_id = await _insert(db, household, None)
+    await db.execute("UPDATE transactions SET external_id = 'isracard_0077' WHERE id = %s", (tx_id,))
+    await db.execute("INSERT INTO app.purchase_categories (voucher, category_id) VALUES ('77', 19), ('88', 19)")
+    await db.commit()
 
-    assert not await merchant_rules.set_shop_category(db, "FUEL STATION", CATEGORY_SWEETS)
-    assert await merchant_rules.set_shop_category(db, "BAKERY", CATEGORY_SWEETS)
+    await _press(f"{scope}:{tx_id}:{CATEGORY_SWEETS}:{tx_id}:")
+
+    rows = await (await db.execute("SELECT voucher, category_id FROM app.purchase_categories ORDER BY voucher")).fetchall()
+    assert [tuple(row.values()) for row in rows] == expected
+
+
+@pytest.mark.parametrize("external_id", [None, "leumi_77", "isracard_000"])
+async def test_a_row_without_a_voucher_writes_no_purchase_category(
+    db: psycopg.AsyncConnection, household: Household, open_pool: None, external_id: str | None
+) -> None:
+    tx_id = await _insert(db, household, None)
+    await db.execute("UPDATE transactions SET external_id = %s WHERE id = %s", (external_id, tx_id))
+    await db.commit()
+
+    await _press(f"cat_one:{tx_id}:{CATEGORY_SWEETS}:{tx_id}:")
+
+    assert await _row(db, tx_id) == (None, CATEGORY_SWEETS, -10)
+    assert await (await db.execute("SELECT * FROM app.purchase_categories")).fetchall() == []
 
 
 async def test_a_row_with_only_a_manual_category_is_not_uncategorized(

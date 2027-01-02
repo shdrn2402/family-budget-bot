@@ -93,7 +93,7 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
         total_amount = 0.0
 
         for entry in checked.entries:
-            category_id = await resolve_category_from_alias(entry.item_name, conn)
+            category_id = await resolve_category_from_alias(entry.item_name, entry.comment, conn)
             save_res = await save_expense_item(entry, category_id, message, conn, 'manual_text')
             inserted_ids.append(str(save_res["id"]))
 
@@ -109,7 +109,7 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
             if status == 'pending':
                 pending_note = " (⚠️ Ожидает выписки. Важно: проверьте точность суммы!)" if lang == 'ru' else " (⚠️ Pending bank statement. Verify amount!)"
                 
-            if category_id:
+            if save_res["category_id"]:
                 responses.append(f"✅ {item_name}: {formatted_amount}{comment_text}{pending_note}")
             else:
                 warning_text = " (категория не задана)" if lang == 'ru' else " (category missing)"

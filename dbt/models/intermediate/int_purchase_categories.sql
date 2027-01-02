@@ -19,16 +19,39 @@ WITH RECURSIVE purchases AS
     FROM {{ ref('stg_isracard') }}
 ),
 
--- Categories chosen in the bot for one purchase.
-hand_categories AS
+-- Categories chosen in the bot for one purchase. The older ones are in the ledger.
+all_hand_categories AS
 (
-    SELECT DISTINCT ON (voucher)
+    SELECT
+        1 AS step,
+        voucher,
+        category_id,
+        updated_at,
+        NULL::integer AS transaction_id
+    FROM {{ source('app', 'purchase_categories') }}
+
+    UNION ALL
+
+    SELECT
+        2 AS step,
         ltrim(substr(external_id, length('isracard_') + 1), '0') AS voucher,
-        manual_category_id AS category_id
+        manual_category_id AS category_id,
+        NULL::timestamptz AS updated_at,
+        id AS transaction_id
     FROM {{ source('budget', 'transactions') }}
     WHERE external_id LIKE 'isracard\_%'
       AND manual_category_id IS NOT NULL
-    ORDER BY voucher, id DESC
+),
+
+hand_categories AS
+(
+    SELECT DISTINCT ON (voucher)
+        voucher,
+        category_id,
+        step,
+        updated_at
+    FROM all_hand_categories
+    ORDER BY voucher, step, transaction_id DESC
 ),
 
 typed_categories AS
@@ -55,7 +78,13 @@ known_categories AS
             ELSE first_value(hand.category_id) OVER
             (
                 same_purchase
-                ORDER BY hand.category_id IS NULL, purchases.instalment_number DESC, purchases.file_name, purchases.row_number
+                ORDER BY
+                    hand.category_id IS NULL,
+                    hand.step,
+                    hand.updated_at DESC,
+                    purchases.instalment_number DESC,
+                    purchases.file_name,
+                    purchases.row_number
             )
         END AS hand_category_id,
         CASE
@@ -172,8 +201,9 @@ shops AS
         SELECT names.canonical_name
         FROM {{ source('app', 'merchant_names') }} AS names
         WHERE cleaned_merchants.clean_name <> ''
+          -- Only whole words count, as in whole_words in budget_core/categorize.py.
           -- The patterns are written for Python, where \b is the edge of a word. In Postgres it is \y.
-          AND cleaned_merchants.clean_name ~ replace(names.pattern, '\b', '\y')
+          AND cleaned_merchants.clean_name ~ ('\y(?:' || replace(names.pattern, '\b', '\y') || ')\y')
         ORDER BY names.priority, names.id
         LIMIT 1
     ) AS known_names ON TRUE

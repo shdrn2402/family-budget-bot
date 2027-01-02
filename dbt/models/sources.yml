@@ -25,7 +25,11 @@ sources:
           Category for a shop or a typed name. The first rule by priority and id wins. min_abs_amount is exclusive,
           max_abs_amount inclusive.
       - name: merchant_names
-        description: One name for the different spellings of a shop. pattern is a regular expression for the cleaned name.
+        description: One name for the different spellings of a shop. pattern is a regular expression for whole words of the cleaned name.
+      - name: purchase_categories
+        description: >-
+          Category chosen in the bot for one card purchase. voucher is the one of the Isracard statement,
+          without leading zeros.
 
   - name: budget
     description: Tables of the bot (migrations/).

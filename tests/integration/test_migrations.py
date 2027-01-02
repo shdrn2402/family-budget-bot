@@ -333,3 +333,65 @@ def test_raw_bot_tables_leave_the_statement_tables_alone(
         assert downgraded.execute("SELECT to_regnamespace('raw') IS NOT NULL").fetchone() == (True,)
         if schema_exists:
             assert downgraded.execute(statements).fetchall() == rows
+
+
+def test_rule_names_become_upper_case_and_purchase_categories_appear(create_database: Callable[[], URL]) -> None:
+    """0010 (#153): one spelling of a rule's name, and a table for the category of one card purchase."""
+    import psycopg
+
+    from bot.db_migrate import downgrade_to
+
+    before_url = create_database()
+    upgrade_to("0009", before_url)
+
+    url = create_database()
+    upgrade_to("0009", url)
+    with connect(url) as conn:
+        conn.execute("INSERT INTO budget.categories (id, name) VALUES (19, '{\"en\": \"a\"}')")
+        conn.execute(
+            "INSERT INTO app.merchant_rules (pattern, category_id, updated_at) VALUES "
+            "('кофе ', 19, '2026-01-01'), ('CAFE', 19, '2026-01-01')"
+        )
+        conn.commit()
+
+    upgrade_to("0010", url)
+    with connect(url) as conn:
+        assert conn.execute(
+            "SELECT pattern, updated_at > '2026-06-01' FROM app.merchant_rules ORDER BY id"
+        ).fetchall() == [("КОФЕ", True), ("CAFE", False)]
+        conn.execute("INSERT INTO app.purchase_categories (voucher, category_id) VALUES ('77', 19)")
+        conn.commit()
+        for bad, error in (
+            ("INSERT INTO app.merchant_rules (pattern, category_id) VALUES ('cafe', 19)", psycopg.errors.CheckViolation),
+            ("INSERT INTO app.merchant_rules (pattern, category_id) VALUES (' TEA', 19)", psycopg.errors.CheckViolation),
+            ("INSERT INTO app.purchase_categories (voucher, category_id) VALUES ('77', 19)",
+             psycopg.errors.UniqueViolation),
+            ("INSERT INTO app.purchase_categories (voucher, category_id) VALUES ('78', 999)",
+             psycopg.errors.ForeignKeyViolation),
+        ):
+            with pytest.raises(error):
+                conn.execute(bad)
+            conn.rollback()
+
+    downgrade_to("0009", url)
+    with connect(url) as downgraded, connect(before_url) as before:
+        for schema in ("budget", "app"):
+            assert schema_snapshot(downgraded, schema) == schema_snapshot(before, schema), schema
+
+
+def test_two_rules_that_become_the_same_stop_the_migration(create_database: Callable[[], URL]) -> None:
+    import sqlalchemy.exc
+
+    url = create_database()
+    upgrade_to("0009", url)
+    with connect(url) as conn:
+        conn.execute("INSERT INTO budget.categories (id, name) VALUES (19, '{\"en\": \"a\"}')")
+        conn.execute("INSERT INTO app.merchant_rules (pattern, category_id) VALUES ('cafe', 19), ('CAFE', 19)")
+        conn.commit()
+
+    with pytest.raises(sqlalchemy.exc.IntegrityError):
+        upgrade_to("0010", url)
+
+    assert _alembic_version(url) == "0009"
+    with connect(url) as conn:
+        assert conn.execute("SELECT pattern FROM app.merchant_rules ORDER BY id").fetchall() == [("cafe",), ("CAFE",)]
