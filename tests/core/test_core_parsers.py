@@ -1,11 +1,10 @@
 """Golden and behaviour tests for the pure parsers in budget_core/parsers/.
 
 Each fixture in tests/fixtures/statements/ has a `<name>.core.json` with the
-parsed statement (metadata + rows, as the parser returns them). The bot-side
-output built on top of it is pinned separately in `<name>.expected.json`
-(tests/test_statement_fixtures.py). To accept a change on purpose:
+parsed statement (metadata + rows, as the parser returns them). To accept a change
+on purpose:
 
-    UPDATE_GOLDENS=1 uv run pytest tests/budget_core/test_core_parsers.py
+    UPDATE_GOLDENS=1 uv run pytest tests/core/test_core_parsers.py
 """
 
 import io
@@ -86,7 +85,7 @@ def test_isracard_statement_metadata() -> None:
 
 
 def test_isracard_keeps_section_notes_original_amount_and_bank_charge_date() -> None:
-    """#46: the bot still drops these, but the parser keeps them for later stages."""
+    """#46: the parser keeps everything the statement says about a line."""
     rows = {r.voucher: r for r in isracard.parse(_read("isracard/1111_06_2026.xlsx")).rows}
 
     installment = rows["1000004"]

@@ -1,20 +1,10 @@
 """Merchant rules (`app.merchant_rules`) and name normalization (`app.merchant_names`)."""
 from psycopg import AsyncConnection
 
-from budget_core.categorize import MerchantName, MerchantRule
+from budget_core.categorize import MerchantName
 from db import transactions
 
 _RULE_ORDER = "ORDER BY priority, id"
-
-
-async def get_rules(conn: AsyncConnection) -> list[MerchantRule]:
-    """Every rule, in the order the categorizer tries them (priority, then the older rule; #65)."""
-    cur = await conn.execute(
-        "SELECT pattern, category_id, match_type, min_abs_amount, max_abs_amount "
-        f"FROM app.merchant_rules {_RULE_ORDER};"
-    )
-    return [MerchantRule(r["pattern"], r["category_id"], r["match_type"], r["min_abs_amount"], r["max_abs_amount"])
-            for r in await cur.fetchall()]
 
 
 async def get_names(conn: AsyncConnection) -> list[MerchantName]:

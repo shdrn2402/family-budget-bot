@@ -12,7 +12,7 @@ libraries, so it is built as .xlsx and converted with headless LibreOffice,
 using a fresh, empty profile so no personal document metadata ends up in it.
 
 After a rebuild, refresh the expected outputs on purpose with
-    UPDATE_GOLDENS=1 uv run pytest tests/test_statement_fixtures.py
+    UPDATE_GOLDENS=1 uv run pytest tests/core/test_core_parsers.py
 and review the diff.
 """
 
