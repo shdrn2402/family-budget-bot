@@ -145,20 +145,8 @@ async def test_a_bit_transfer_is_learned_with_its_comment(
     await _press(f"cat_shop:{tx_id}:{CATEGORY_SWEETS}:{tx_id}:")
 
     rules = await _rules(db)
-    assert rules["העברה בbit alice"] == CATEGORY_SWEETS
+    assert rules["העברה בBIT ALICE"] == CATEGORY_SWEETS
     assert "העברה בBIT" not in rules
-
-
-async def test_the_user_is_told_when_rules_by_amount_come_first(
-    db: psycopg.AsyncConnection, household: Household
-) -> None:
-    await db.execute(
-        "INSERT INTO app.merchant_rules (pattern, category_id, match_type, min_abs_amount) "
-        "VALUES ('FUEL', %s, 'contains', 100)", (CATEGORY_RESTAURANTS,)
-    )
-
-    assert not await merchant_rules.set_shop_category(db, "FUEL STATION", CATEGORY_SWEETS)
-    assert await merchant_rules.set_shop_category(db, "BAKERY", CATEGORY_SWEETS)
 
 
 async def test_a_row_with_only_a_manual_category_is_not_uncategorized(

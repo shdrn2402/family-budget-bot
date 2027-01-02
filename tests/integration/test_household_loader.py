@@ -75,7 +75,7 @@ async def test_learned_rules_stay_and_merchant_names_follow_the_file(db: psycopg
     counts = await household.apply(db, Household.model_validate(data))
 
     assert counts["merchant names removed"] == 1
-    assert "learned shop" in [r.pattern for r in await merchant_rules.get_rules(db)]
+    assert "LEARNED SHOP" in [r.pattern for r in await merchant_rules.get_rules(db)]
 
 
 async def test_roles_and_card_digits_can_move_between_accounts(db: psycopg.AsyncConnection) -> None:
@@ -98,7 +98,7 @@ async def test_rules_come_in_priority_then_id_order_and_learning_keeps_it(db: ps
     await merchant_rules.learn(db, "learned a", 18, 1001)
     await merchant_rules.learn(db, "learned b", 18, 1001)
     await merchant_rules.learn(db, "learned a", 19, 1001)  # re-learned: its row is rewritten
-    assert [r.pattern for r in await merchant_rules.get_rules(db)] == patterns + ["learned a", "learned b"]
+    assert [r.pattern for r in await merchant_rules.get_rules(db)] == patterns + ["LEARNED A", "LEARNED B"]
 
 
 async def test_typed_entries_use_exact_and_legacy_rules_without_an_amount_band(db: psycopg.AsyncConnection) -> None:
@@ -106,6 +106,14 @@ async def test_typed_entries_use_exact_and_legacy_rules_without_an_amount_band(d
     assert await merchant_rules.find_category(db, "SUPER DEMO") == 18  # exact
     assert await merchant_rules.find_category(db, "CAFE DEMO") == 19   # legacy
     assert await merchant_rules.find_category(db, "FUEL DEMO") is None  # amount bands need an amount
+
+
+async def test_rule_names_are_stored_in_upper_case(db: psycopg.AsyncConnection) -> None:
+    await household.apply(db, _example(merchant_rules=[{"pattern": "Cafe Demo ", "category": 19}]))
+    counts = await household.apply(db, _example(merchant_rules=[{"pattern": "cafe demo", "category": 18}]))
+
+    assert counts["merchant rules updated"] == 1
+    assert [(r.pattern, r.category_id) for r in await merchant_rules.get_rules(db)] == [("CAFE DEMO", 18)]
 
 
 async def test_unknown_categories_are_refused(db: psycopg.AsyncConnection) -> None:

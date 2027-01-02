@@ -38,7 +38,7 @@ OUTCOMES = ("same as stored", "differs from stored", "stored uncategorized")
 def rule_stats(rule_list: list[MerchantRule]) -> Counter:
     rules = {r.pattern: r.category_id for r in rule_list if r.match_type == "legacy"}
     stats: Counter = Counter(dict.fromkeys((
-        "rules with digits", "rules of 1-3 characters", "rules all lower case (learned style)",
+        "rules with digits", "rules of 1-3 characters",
         "rule pairs nested with different categories",
     ), 0))
     stats["rules"] = len(rule_list)
@@ -47,7 +47,6 @@ def rule_stats(rule_list: list[MerchantRule]) -> Counter:
     for pattern in patterns:
         stats["rules with digits"] += any(ch.isdigit() for ch in pattern)
         stats["rules of 1-3 characters"] += len(pattern.strip()) <= 3
-        stats["rules all lower case (learned style)"] += pattern == pattern.lower() and pattern != pattern.upper()
     # Pairs where one pattern is inside another (case-insensitive) but the categories differ:
     # a merchant matching the longer one usually matches the shorter one too (#65, #66).
     upper = [(p.upper(), rules[p]) for p in patterns]

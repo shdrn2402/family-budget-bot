@@ -93,7 +93,7 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
         total_amount = 0.0
 
         for entry in checked.entries:
-            category_id = await resolve_category_from_alias(entry.item_name, conn)
+            category_id = await resolve_category_from_alias(entry.item_name, entry.comment, conn)
             save_res = await save_expense_item(entry, category_id, message, conn, 'manual_text')
             inserted_ids.append(str(save_res["id"]))
 

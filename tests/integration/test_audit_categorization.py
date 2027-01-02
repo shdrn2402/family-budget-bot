@@ -21,7 +21,7 @@ def test_report_counts_each_step_and_never_prints_merchant_names(seeded_url: URL
         conn.execute("DELETE FROM app.merchant_rules")
         conn.execute(
             "INSERT INTO app.merchant_rules (pattern, category_id) VALUES "
-            "('SHOP', 19), ('ALPHA', 17), ('YELLOWSTONE CAFE', 19), ('wolt tlv 1234', 19)"
+            "('SHOP', 19), ('ALPHA', 17), ('YELLOWSTONE CAFE', 19), ('WOLT TLV 1234', 19)"
         )
         conn.execute(
             "INSERT INTO app.merchant_rules (pattern, category_id, match_type, max_abs_amount, priority) "

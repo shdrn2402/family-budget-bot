@@ -172,8 +172,9 @@ shops AS
         SELECT names.canonical_name
         FROM {{ source('app', 'merchant_names') }} AS names
         WHERE cleaned_merchants.clean_name <> ''
+          -- Only whole words count, as in whole_words in budget_core/categorize.py.
           -- The patterns are written for Python, where \b is the edge of a word. In Postgres it is \y.
-          AND cleaned_merchants.clean_name ~ replace(names.pattern, '\b', '\y')
+          AND cleaned_merchants.clean_name ~ ('\y(?:' || replace(names.pattern, '\b', '\y') || ')\y')
         ORDER BY names.priority, names.id
         LIMIT 1
     ) AS known_names ON TRUE
