@@ -49,7 +49,7 @@ async def save_expense_item(
     """
     Saves a checked entry: as it was typed (raw_bot) and in the ledger. The caller owns the transaction.
     Identifies income vs expense by the category.
-    Returns {"id": int, "db_amount": float, "status": str}.
+    Returns {"id": int, "category_id": int | None, "db_amount": float, "status": str}.
     """
     await raw_bot.insert_entry(
         conn,
@@ -93,6 +93,7 @@ async def save_expense_item(
 
     return {
         "id": tx_id,
+        "category_id": category_id,
         "db_amount": db_amount,
         "status": status
     }

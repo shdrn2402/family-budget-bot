@@ -104,3 +104,31 @@ async def test_backup_tells_an_admin_the_result_and_sends_no_file(result: Backup
     update.message.reply_text.assert_awaited_once_with(MESSAGES["en"][result.value])
     update.message.reply_document.assert_not_called()
     assert result.value in MESSAGES["ru"]
+
+
+@pytest.mark.asyncio
+async def test_uncategorized_is_refused_without_access() -> None:
+    from bot.handlers.uncategorized import uncategorized_handler
+
+    update = _command_update()
+    update.effective_message.reply_text = AsyncMock()
+    with patch("bot.handlers.uncategorized.check_access", new_callable=AsyncMock, return_value=False), \
+         patch("db.pool.connection") as mock_db:
+        await uncategorized_handler(update, MagicMock())
+
+    mock_db.assert_not_called()
+    update.effective_message.reply_text.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", ["unc_page:0", "unc_shop:0123456789ab:17:0", "unc_one:0123456789ab:17:0"])
+async def test_the_buttons_of_uncategorized_are_refused_without_access(data: str) -> None:
+    from bot.handlers.inline_menu import inline_menu_handler
+
+    update = _callback_update(data)
+    with patch("bot.handlers.inline_menu.check_access", new_callable=AsyncMock, return_value=False), \
+         patch("db.pool.connection") as mock_db:
+        await inline_menu_handler(update, MagicMock())
+
+    mock_db.assert_not_called()
+    update.callback_query.edit_message_text.assert_not_called()

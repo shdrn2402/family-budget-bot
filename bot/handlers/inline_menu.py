@@ -4,6 +4,7 @@ from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from psycopg import AsyncConnection
 from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
+from bot.handlers.keyboards import category_rows
 from bot.services.expense import resolve_amount_sign
 from db import categories, merchant_rules, pool, raw_bot, transactions
 
@@ -69,6 +70,12 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         elif data.startswith("stmt:"):
             from bot.handlers.document import statement_callback_handler
             await statement_callback_handler(update, context)
+            return
+
+        # 1d. Spending without a category
+        elif data.startswith("unc_"):
+            from bot.handlers.uncategorized import uncategorized_callback_handler
+            await uncategorized_callback_handler(update, context)
             return
 
         # 2. Main Edit Menu (List of transactions)
@@ -188,32 +195,9 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             async with pool.connection() as conn:
                 leaves = await categories.list_leaves(conn)
 
-            keyboard = []
-            row = []
-            current_parent = None
-
-            for cat in leaves:
-                # get parent name
-                p_name_dict = cat['parent_name']
-                p_name = p_name_dict.get(lang, p_name_dict.get('ru', p_name_dict.get('en', 'Unknown')))
-                
-                if p_name != current_parent:
-                    if row:
-                        keyboard.append(row)
-                        row = []
-                    # Add parent separator
-                    keyboard.append([InlineKeyboardButton(f"--- {p_name.upper()} ---", callback_data="ignore")])
-                    current_parent = p_name
-                    
-                name_dict = cat['name']
-                cat_name = name_dict.get(lang, name_dict.get('ru', name_dict.get('en', 'Unknown')))
-                row.append(InlineKeyboardButton(cat_name, callback_data=f"save_cat:{tx_id}:{cat['id']}:{tx_ids_str}:{page}"))
-                if len(row) == 2:
-                    keyboard.append(row)
-                    row = []
-            if row:
-                keyboard.append(row)
-                
+            keyboard = category_rows(
+                leaves, lang, lambda category_id: f"save_cat:{tx_id}:{category_id}:{tx_ids_str}:{page}"
+            )
             keyboard.append([InlineKeyboardButton("⬅️ " + get_text("cancel", user_lang), callback_data=f"edit_tx:{tx_id}:{tx_ids_str}:{page}")])
             await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(keyboard))
             

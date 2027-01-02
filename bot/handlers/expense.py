@@ -109,7 +109,7 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
             if status == 'pending':
                 pending_note = " (⚠️ Ожидает выписки. Важно: проверьте точность суммы!)" if lang == 'ru' else " (⚠️ Pending bank statement. Verify amount!)"
                 
-            if category_id:
+            if save_res["category_id"]:
                 responses.append(f"✅ {item_name}: {formatted_amount}{comment_text}{pending_note}")
             else:
                 warning_text = " (категория не задана)" if lang == 'ru' else " (category missing)"
