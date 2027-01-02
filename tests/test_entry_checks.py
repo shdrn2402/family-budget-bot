@@ -117,17 +117,15 @@ async def test_currency_words_are_not_a_comment(typed: str, comment: str | None)
     ("5 нал кофе", Reason.INVALID_AMOUNT, ""),
     ("кофе 20", Reason.ACCOUNT_MISSING, ""),
     ("кофе Чек 20", Reason.UNKNOWN_ACCOUNT, "Чек"),
-    ("такси карта 150.01", Reason.CARD_LIMIT_EXCEEDED, ""),
-    ("такси карта 150,01", Reason.CARD_LIMIT_EXCEEDED, ""),
-    ("такси card -400", Reason.CARD_LIMIT_EXCEEDED, ""),
 ])
 async def test_every_check(text: str, reason: Reason, account: str) -> None:
     assert await _check(text) == CheckedMessage(1, errors=(EntryError(1, text, reason, account),))
 
 
-@pytest.mark.parametrize("text", ["такси карта 150", "такси карта -150", "диван нал 5000", "диван бит 5000"])
-async def test_the_limit_is_only_for_cards_and_allows_150(text: str) -> None:
-    assert len((await _check(text)).entries) == 1
+@pytest.mark.parametrize("text", ["диван карта 5000", "диван card -5000", "диван нал 5000", "диван бит 5000"])
+async def test_an_amount_can_be_of_any_size(text: str) -> None:
+    [entry] = (await _check(text)).entries
+    assert abs(entry.amount) == 5000
 
 
 async def test_a_user_without_a_card_cannot_name_it() -> None:
@@ -138,10 +136,10 @@ async def test_a_user_without_a_card_cannot_name_it() -> None:
 
 async def test_only_the_wrong_entries_are_returned_with_their_numbers() -> None:
     """Empty parts are not counted."""
-    checked = await _check("кофе нал 12,, хлеб 8, ,сок нал 9, такси карта 400")
+    checked = await _check("кофе нал 12,, хлеб 8, ,сок нал 9, такси чек 400")
     assert checked == CheckedMessage(4, errors=(
         EntryError(2, "хлеб 8", Reason.ACCOUNT_MISSING),
-        EntryError(4, "такси карта 400", Reason.CARD_LIMIT_EXCEEDED),
+        EntryError(4, "такси чек 400", Reason.UNKNOWN_ACCOUNT, "чек"),
     ))
 
 
@@ -165,10 +163,10 @@ async def _reply(text: str, lang: str = "ru") -> str:
 
 
 async def test_the_reply_lists_only_the_wrong_entries() -> None:
-    assert await _reply("кофе нал 12, хлеб 8, такси карта 400") == (
+    assert await _reply("кофе нал 12, хлеб 8, такси чек 400") == (
         "Ничего не записано.\n"
         "❌ Запись 2 «хлеб 8»: не указан источник (нал, карта, бит).\n"
-        "❌ Запись 3 «такси карта 400»: траты по карте больше 150 ₪ вносятся только через выписку.\n"
+        "❌ Запись 3 «такси чек 400»: неизвестный источник «чек».\n"
         "Исправьте и отправьте всё сообщение заново."
     )
 

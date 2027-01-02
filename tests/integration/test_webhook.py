@@ -77,7 +77,7 @@ def test_an_expense_is_saved_with_the_day_it_was_sent(telegram: FakeTelegram, co
     }
     assert _entries(seeded_url) == [("testcoffee", -25, date(2026, 6, 2)), ("taxi", -40, date(2026, 6, 1))]
     [reply] = telegram.sent()
-    assert "testcoffee" in reply["text"]
+    assert "testcoffee: -25.00 ₪" in reply["text"]
 
 
 def test_a_repeated_update_saves_and_answers_nothing(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:

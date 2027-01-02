@@ -13,8 +13,6 @@ from psycopg import AsyncConnection
 
 from db import accounts
 
-CARD_LIMIT = 150  # ILS; bigger card purchases come from the statement
-
 # "12,50": digits, a comma, one or two digits, and nothing else in the word. If another number follows in the
 # same entry, the comma separates two entries: "coffee cash 12,2 buns cash 8".
 _DECIMAL_COMMA = re.compile(r"(?<!\S)\d+(,)\d{1,2}(?!\w)(?![^,]*\s[-+]?\d+(?:\.\d+)?(?![^\s,]))")
@@ -37,7 +35,6 @@ class Reason(Enum):
     INVALID_AMOUNT = "invalid_amount"
     ACCOUNT_MISSING = "account_missing"
     UNKNOWN_ACCOUNT = "unknown_account"
-    CARD_LIMIT_EXCEEDED = "card_limit_exceeded"
 
 
 @dataclass(frozen=True)
@@ -109,8 +106,6 @@ async def _check_entry(
     if not account_id:
         return EntryError(number, original, Reason.UNKNOWN_ACCOUNT, account)
     account_type = await accounts.get_type(conn, account_id)
-    if account_type == 'card' and abs(amount) > CARD_LIMIT:
-        return EntryError(number, original, Reason.CARD_LIMIT_EXCEEDED)
 
     return Entry(
         number=number,

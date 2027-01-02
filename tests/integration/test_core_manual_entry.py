@@ -38,12 +38,12 @@ DAY = date(2026, 3, 1)
 
 
 async def test_accounts_are_found_by_their_words(db: psycopg.AsyncConnection, household: Household) -> None:
-    text = "testcoffee TestCash 25, taxi testbank 40, lunch testtransit 500"
+    text = "testcoffee TestCash 25, sofa testbank 5000, lunch testtransit 500"
     checked = await check_message(text, household.user_id, db, DAY)
 
     assert checked.entries == (
         Entry(1, "testcoffee", 25.0, household.cash_account, "TestCash", "cash", None, DAY),
-        Entry(2, "taxi", 40.0, household.bank_account, "testbank", "card", None, DAY),
+        Entry(2, "sofa", 5000.0, household.bank_account, "testbank", "card", None, DAY),
         Entry(3, "lunch", 500.0, household.transit_account, "testtransit", "transit", None, DAY),
     )
 
@@ -60,13 +60,13 @@ async def test_generic_card_word_resolves_to_the_users_own_card(
 
 async def test_any_error_returns_only_the_errors(db: psycopg.AsyncConnection, household: Household) -> None:
     """All or nothing: with one wrong entry, no entry is returned for saving (#20, #115)."""
-    text = "testcoffee testcash 25, testcoffee nosuchaccount 5, taxi testbank 150.01"
+    text = "testcoffee testcash 25, testcoffee nosuchaccount 5, taxi 40"
     checked = await check_message(text, household.user_id, db, DAY)
 
     assert checked.entries == ()
     assert checked.errors == (
         EntryError(2, "testcoffee nosuchaccount 5", Reason.UNKNOWN_ACCOUNT, "nosuchaccount"),
-        EntryError(3, "taxi testbank 150.01", Reason.CARD_LIMIT_EXCEEDED),
+        EntryError(3, "taxi 40", Reason.ACCOUNT_MISSING),
     )
 
 
