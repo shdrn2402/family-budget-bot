@@ -70,29 +70,19 @@ categorized_entries AS
 (
     SELECT
         typed_entries.*,
-        -- 13 is the category "Other Income".
-        coalesce(hand_category_id, first_rule.category_id, CASE WHEN has_income_word THEN 13 END) AS category_id
+        -- A rule for the name with the comment goes before a rule for the name alone. 13 is the category "Other Income".
+        coalesce
+        (
+            typed_entries.hand_category_id,
+            full_name_rules.category_id,
+            item_name_rules.category_id,
+            CASE WHEN typed_entries.has_income_word THEN 13 END
+        ) AS category_id
     FROM typed_entries
-    -- A rule for the name with the comment goes before a rule for the name alone.
-    -- A legacy rule works as an exact one: names are never matched in part.
-    LEFT JOIN LATERAL
-    (
-        SELECT rules.category_id
-        FROM {{ source('app', 'merchant_rules') }} AS rules
-        WHERE rules.match_type IN ('exact', 'legacy')
-          AND rules.min_abs_amount IS NULL
-          AND rules.max_abs_amount IS NULL
-          AND upper(btrim(rules.pattern)) IN
-          (
-              upper(btrim(concat_ws(' ', typed_entries.item_name, typed_entries.comment))),
-              upper(btrim(typed_entries.item_name))
-          )
-        ORDER BY
-            upper(btrim(rules.pattern)) = upper(btrim(concat_ws(' ', typed_entries.item_name, typed_entries.comment))) DESC,
-            rules.priority,
-            rules.id
-        LIMIT 1
-    ) AS first_rule ON TRUE
+    LEFT JOIN {{ ref('int_name_rules') }} AS full_name_rules
+        ON full_name_rules.name = upper(btrim(concat_ws(' ', typed_entries.item_name, typed_entries.comment)))
+    LEFT JOIN {{ ref('int_name_rules') }} AS item_name_rules
+        ON item_name_rules.name = upper(btrim(typed_entries.item_name))
 ),
 
 bot_entries AS

@@ -149,21 +149,6 @@ bit_recipients AS
     INNER JOIN bit_matches USING (candidate_number)
 ),
 
--- The first rule of every name. A legacy rule works as an exact one: names are never matched in part.
-name_rules AS
-(
-    SELECT DISTINCT ON (upper(btrim(pattern)))
-        upper(btrim(pattern)) AS name,
-        category_id,
-        priority,
-        id
-    FROM {{ source('app', 'merchant_rules') }}
-    WHERE match_type IN ('exact', 'legacy')
-      AND min_abs_amount IS NULL
-      AND max_abs_amount IS NULL
-    ORDER BY upper(btrim(pattern)), priority, id
-),
-
 -- Names are matched once per merchant, not once per row.
 cleaned_merchants AS
 (
@@ -208,7 +193,7 @@ shop_rules AS
     CROSS JOIN LATERAL
     (
         SELECT name_rules.category_id
-        FROM name_rules
+        FROM {{ ref('int_name_rules') }} AS name_rules
         WHERE name_rules.name IN (upper(shops.shop), upper(btrim(shops.merchant)))
         ORDER BY name_rules.priority, name_rules.id
         LIMIT 1
@@ -258,7 +243,7 @@ FROM purchases
 INNER JOIN known_categories USING (file_name, row_number)
 INNER JOIN shops USING (merchant)
 LEFT JOIN bit_recipients USING (file_name, row_number)
-LEFT JOIN name_rules AS recipient_rules ON recipient_rules.name = upper(btrim(bit_recipients.recipient))
+LEFT JOIN {{ ref('int_name_rules') }} AS recipient_rules ON recipient_rules.name = upper(btrim(bit_recipients.recipient))
 LEFT JOIN shop_rules USING (merchant)
 LEFT JOIN LATERAL
 (

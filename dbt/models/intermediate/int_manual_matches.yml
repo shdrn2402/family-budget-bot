@@ -5,7 +5,7 @@ models:
     description: >-
       Typed entries on a card, one row per entry, with the statement row of the same purchase.
       A statement row belongs to one entry at most. A purchase paid in instalments is paired by its first payment.
-      Without a pair all columns except entry_id are empty.
+      Without a pair all columns except entry_id and is_waiting_for_statement are empty.
       A table, so it is as fresh as the last dbt run.
     columns:
       - name: entry_id
@@ -30,3 +30,9 @@ models:
         description: Card that was really charged. It can differ from the account of the entry. Family for a transfer.
       - name: day_difference
         description: Date in the statement minus the date of the entry, in days. Negative if the entry was typed later.
+      - name: is_waiting_for_statement
+        description: >-
+          True for an entry without a pair while the statements for its date are not loaded yet, so the pair can still come.
+          False for a paired entry, and for one whose statements are there but have no such purchase.
+        data_tests:
+          - not_null

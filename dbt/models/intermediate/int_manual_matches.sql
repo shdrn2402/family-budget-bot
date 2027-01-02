@@ -136,6 +136,13 @@ matches AS
         ORDER BY ranked_candidates.candidate_number
         LIMIT 1
     ) AS next_match
+),
+
+last_purchases AS
+(
+    SELECT card_owner, max(purchase_date) AS last_purchase_date
+    FROM {{ ref('stg_isracard') }}
+    GROUP BY card_owner
 )
 
 SELECT
@@ -145,7 +152,15 @@ SELECT
     matched.file_name,
     matched.row_number,
     matched.paid_with,
-    matched.day_difference
+    matched.day_difference,
+    -- An entry can be paired with a purchase on its own card or on the shared one, up to 3 days later.
+    -- A card without purchases has no date, so its entries wait too.
+    matched.match_type IS NULL
+        AND
+        (
+            card_entries.entry_date + 3 <= own_card.last_purchase_date
+            AND card_entries.entry_date + 3 <= family_card.last_purchase_date
+        ) IS NOT TRUE AS is_waiting_for_statement
 FROM card_entries
 LEFT JOIN
 (
@@ -153,3 +168,5 @@ LEFT JOIN
     FROM ranked_candidates
     INNER JOIN matches USING (candidate_number)
 ) AS matched ON matched.entry_id = card_entries.entry_id
+LEFT JOIN last_purchases AS own_card ON own_card.card_owner = card_entries.account
+LEFT JOIN last_purchases AS family_card ON family_card.card_owner = 'Family'

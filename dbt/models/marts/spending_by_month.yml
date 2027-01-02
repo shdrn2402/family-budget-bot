@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: spending_by_month
+    description: >-
+      Spending by month and category, one row per month and category that has any. The last month can include
+      entries whose statement is not loaded yet. A table, so it is as fresh as the last dbt run.
+    columns:
+      - name: month
+        description: First day of the month.
+        data_tests:
+          - not_null
+      - name: parent_category
+        description: Name of the top category in Russian, or "Без категории".
+        data_tests:
+          - not_null
+      - name: category
+        description: Name of the category in Russian, or "Без категории".
+        data_tests:
+          - not_null
+      - name: category_id
+        description: Category from budget.categories. Empty for spending without a category.
+        data_tests:
+          - relationships:
+              arguments:
+                to: source('budget', 'categories')
+                field: id
+      - name: amount
+        description: Sum in shekels. Negative for spending, positive if more was refunded than spent.
+        data_tests:
+          - not_null
+      - name: spending_count
+        description: Number of rows in spending, refunds included.
+        data_tests:
+          - not_null

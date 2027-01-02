@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: int_name_rules
+    description: >-
+      Category for a whole name, one row per name: the first rule of app.merchant_rules by priority and id.
+      Rules for a part of the name and rules with limits for the amount are left out.
+      Ephemeral, so it is not in the database but a part of the models that use it.
+    columns:
+      - name: name
+        description: Name in upper case, without spaces around it. Compare it with a name in the same form.
+      - name: category_id
+        description: Category from budget.categories.
+      - name: priority
+        description: Priority of the rule. With id it decides between rules for two names of one shop.
+      - name: id
+        description: Id of the rule in app.merchant_rules.
