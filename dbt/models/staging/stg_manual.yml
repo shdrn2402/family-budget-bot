@@ -35,7 +35,7 @@ models:
       - name: comment
         description: Typed comment. Empty for an old merged entry.
       - name: amount
-        description: Amount in shekels. Negative for an expense, positive for income.
+        description: Amount in shekels. Negative for an expense, positive for income. For the source raw_bot the category decides the sign.
         data_tests:
           - not_null
       - name: account
@@ -45,6 +45,20 @@ models:
       - name: account_type
         description: Type of the account, such as card or cash.
       - name: category_id
-        description: Category from budget.categories. For the source raw_bot only a category set by hand, otherwise empty.
+        description: Category from budget.categories. Empty if nothing gives one.
+        data_tests:
+          - relationships:
+              arguments:
+                to: source('budget', 'categories')
+                field: id
+      - name: category_source
+        description: >-
+          What gave the category: hand (chosen in the bot), rule (a rule of app.merchant_rules for the name,
+          or a word of income in it, which gives Other Income) or ledger (as it is in budget.transactions,
+          for the source transactions). Empty without a category.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['hand', 'rule', 'ledger']
       - name: voucher
         description: Voucher number of the Isracard row the bot merged the entry into. Empty for the other entries.
