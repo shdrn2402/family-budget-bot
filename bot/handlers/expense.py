@@ -59,10 +59,9 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
                 tx_id = int(match.group(1))
                 try:
                     new_amount = float(text.strip().replace(',', '.'))
-                    db_amount = -abs(new_amount)
                     
                     async with pool.connection() as conn:
-                        entry = await transactions.set_amount(conn, tx_id, db_amount)
+                        entry = await transactions.set_amount(conn, tx_id, new_amount)
                         await raw_bot.add_action(conn, entry, raw_bot.Action.SET_AMOUNT, text.strip())
                     
                     success_msg = f"✅ Сумма изменена на '{new_amount}'" if lang == 'ru' else f"✅ Amount changed to '{new_amount}'"

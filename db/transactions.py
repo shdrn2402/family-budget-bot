@@ -119,8 +119,11 @@ async def rename(conn: AsyncConnection, tx_id: int, description: str) -> dict | 
 
 
 async def set_amount(conn: AsyncConnection, tx_id: int, amount: Amount) -> dict | None:
+    """Change the size of the amount. The row keeps its sign, whatever the sign of `amount`."""
     cur = await conn.execute(
-        "UPDATE transactions SET amount = %s WHERE id = %s RETURNING user_id, message_id, item_no;", (amount, tx_id)
+        "UPDATE transactions SET amount = abs(%s) * CASE WHEN amount > 0 THEN 1 ELSE -1 END WHERE id = %s "
+        "RETURNING user_id, message_id, item_no;",
+        (amount, tx_id),
     )
     return await cur.fetchone()
 

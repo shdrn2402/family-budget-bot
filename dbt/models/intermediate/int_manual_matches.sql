@@ -8,6 +8,21 @@ WITH RECURSIVE card_entries AS
     WHERE account_type = 'card'
 ),
 
+-- An entry has the full price, a purchase in instalments has one row per payment. The first payment stands for it.
+card_purchases AS
+(
+    SELECT
+        file_name,
+        row_number,
+        card_owner,
+        purchase_date,
+        CASE WHEN instalment_number = 1 THEN -original_amount ELSE amount END AS full_price
+    FROM {{ ref('stg_isracard') }}
+    WHERE instalment_count IS NULL
+       -- Entries are in shekels.
+       OR (instalment_number = 1 AND original_currency = '₪')
+),
+
 -- Every statement row an entry could belong to. A row or an entry can be here more than once.
 candidates AS
 (
@@ -37,12 +52,11 @@ candidates AS
         purchases.card_owner AS paid_with,
         purchases.purchase_date - entries.entry_date AS day_difference
     FROM card_entries AS entries
-    INNER JOIN {{ ref('stg_isracard') }} AS purchases
+    INNER JOIN card_purchases AS purchases
         ON purchases.card_owner = entries.account
-        AND purchases.amount = entries.amount
+        AND purchases.full_price = entries.amount
         AND purchases.purchase_date BETWEEN entries.entry_date - 3 AND entries.entry_date + 3
     WHERE entries.voucher IS NULL
-      AND purchases.instalment_count IS NULL
 
     UNION ALL
 
@@ -57,13 +71,12 @@ candidates AS
         purchases.card_owner AS paid_with,
         purchases.purchase_date - entries.entry_date AS day_difference
     FROM card_entries AS entries
-    INNER JOIN {{ ref('stg_isracard') }} AS purchases
+    INNER JOIN card_purchases AS purchases
         ON purchases.card_owner = 'Family'
-        AND purchases.amount = entries.amount
+        AND purchases.full_price = entries.amount
         AND purchases.purchase_date = entries.entry_date
     WHERE entries.voucher IS NULL
       AND entries.account <> 'Family'
-      AND purchases.instalment_count IS NULL
 
     UNION ALL
 

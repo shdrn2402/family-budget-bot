@@ -77,7 +77,7 @@ def test_an_expense_is_saved_with_the_day_it_was_sent(telegram: FakeTelegram, co
     }
     assert _entries(seeded_url) == [("testcoffee", -25, date(2026, 6, 2)), ("taxi", -40, date(2026, 6, 1))]
     [reply] = telegram.sent()
-    assert "testcoffee" in reply["text"]
+    assert "testcoffee: -25.00 ₪" in reply["text"]
 
 
 def test_a_repeated_update_saves_and_answers_nothing(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:
@@ -232,6 +232,22 @@ def test_every_edit_is_kept_in_its_order(telegram: FakeTelegram, conninfo: str, 
     ]
     assert _entries(seeded_url) == [("testcoffee", 25, date(2026, 6, 2))]  # income now
     assert _typed(seeded_url) == typed
+
+
+@pytest.mark.parametrize("typed", ["70,50", "-70,50"])
+def test_a_new_amount_keeps_the_sign_of_the_row(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL, typed: str
+) -> None:
+    webhook.handler(request(_text(1, "testcoffee testcash 25, taxi testcash 40", message_id=77)), None)
+    income, expense = _ids(seeded_url)
+    _click(2, f"cat_one:{income}:{CATEGORY_SALARY}:{income},{expense}:")
+    assert [amount for _, amount, _ in _entries(seeded_url)] == [25, -40]
+
+    for update_id, tx_id in ((3, income), (4, expense)):
+        _answer(update_id, f"Please write the new amount as a reply to this message.\n[ID_SUM: {tx_id}]", typed)
+
+    assert [amount for _, amount, _ in _entries(seeded_url)] == [Decimal("70.5"), Decimal("-70.5")]
+    assert _actions(seeded_url)[1:] == [(1001, 77, 1, "set_amount", typed), (1001, 77, 2, "set_amount", typed)]
 
 
 def test_an_amount_that_cannot_be_read_is_not_an_edit(telegram: FakeTelegram, conninfo: str, seeded_url: URL) -> None:

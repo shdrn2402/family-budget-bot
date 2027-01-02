@@ -22,3 +22,5 @@ sources:
         description: Ledger of the bot, typed entries and old statement imports together.
       - name: accounts
         description: Cards, cash and other accounts, with their owners.
+      - name: categories
+        description: Category tree. The top categories have no parent_id, 1 is Income and 2 is Transfer.
