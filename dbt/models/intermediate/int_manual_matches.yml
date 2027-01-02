@@ -4,7 +4,8 @@ models:
   - name: int_manual_matches
     description: >-
       Typed entries on a card, one row per entry, with the statement row of the same purchase.
-      A statement row belongs to one entry at most. Without a pair all columns except entry_id are empty.
+      A statement row belongs to one entry at most. A purchase paid in instalments is paired by its first payment.
+      Without a pair all columns except entry_id are empty.
       A table, so it is as fresh as the last dbt run.
     columns:
       - name: entry_id
@@ -17,7 +18,8 @@ models:
           Rule that found the pair, in the order they are tried: voucher (the old import merged the entry
           into this row), named_card (the card of the entry, up to 3 days apart), family_card (the shared
           card, same day) or transfer (a transfer from the bank account, up to 3 days apart).
-          Except for voucher, the amounts are equal.
+          Except for voucher, the amount of the entry is equal to the amount of the row, or to the full price
+          for a purchase in instalments.
       - name: statement
         description: Statement of the pair, isracard (stg_isracard) or leumi (stg_leumi).
       - name: file_name
