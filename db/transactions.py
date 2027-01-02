@@ -42,9 +42,15 @@ async def list_by_ids(conn: AsyncConnection, ids: list[int]) -> list[dict]:
 
 
 async def get(conn: AsyncConnection, tx_id: int) -> dict | None:
-    """One row (id, user_id, amount, description, comment, category_id, source_type), or None."""
+    """
+    One row (id, user_id, amount, description, comment, category_id, source_type, voucher), or None.
+    The voucher is the key for app.purchase_categories, only for a purchase of an Isracard statement.
+    """
     cur = await conn.execute(
-        "SELECT id, user_id, amount, description, comment, category_id, source_type FROM transactions WHERE id = %s;",
+        "SELECT id, user_id, amount, description, comment, category_id, source_type, "
+        "CASE WHEN starts_with(external_id, 'isracard_') "
+        "THEN nullif(ltrim(substr(external_id, length('isracard_') + 1), '0'), '') END AS voucher "
+        "FROM transactions WHERE id = %s;",
         (tx_id,),
     )
     return await cur.fetchone()

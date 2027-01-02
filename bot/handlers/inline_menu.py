@@ -6,7 +6,7 @@ from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
 from bot.handlers.keyboards import category_rows
 from bot.services.expense import resolve_amount_sign
-from db import categories, merchant_rules, pool, raw_bot, transactions
+from db import categories, merchant_rules, pool, raw_bot, transactions, uncategorized
 
 from bot.texts import get_text
 from budget_core.categorize import clean_name
@@ -227,9 +227,14 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                         entry = await transactions.set_category(conn, tx['id'], cat_id_int, new_amount)
                         await raw_bot.add_action(conn, entry, raw_bot.Action.SET_CATEGORY_SHOP, cat_id)
                         await _change_shop_rule(conn, tx, cat_id_int)
+                        # As the manual category in the ledger, an earlier choice in /uncategorized gives way.
+                        if tx['voucher']:
+                            await uncategorized.clear_purchase_category(conn, tx['voucher'])
                     else:
                         entry = await transactions.set_manual_category(conn, tx['id'], cat_id_int, new_amount)
                         await raw_bot.add_action(conn, entry, raw_bot.Action.SET_CATEGORY, cat_id)
+                        if tx['voucher']:
+                            await uncategorized.set_purchase_category(conn, tx['voucher'], cat_id_int)
 
             confirm_text = get_text("category_saved_shop" if whole_shop else "category_saved_one", lang)
             await context.bot.send_message(chat_id=update.effective_chat.id, text=confirm_text)

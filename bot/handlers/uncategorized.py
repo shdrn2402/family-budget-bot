@@ -98,7 +98,10 @@ async def _category_screen(conn: AsyncConnection, lang: str, purchase: dict, pag
 async def _scope_screen(conn: AsyncConnection, lang: str, purchase: dict, category_id: int, page: int) -> Screen:
     names = {cat['id']: cat['name'] for cat in await categories.list_leaves(conn)}
     target = f"{purchase['key']}:{category_id}:{page}"
-    keyboard = [[InlineKeyboardButton(get_text("category_scope_shop", lang), callback_data=f"unc_shop:{target}")]]
+    keyboard = []
+    # A Bit payment to an unknown recipient has no name for a rule.
+    if purchase['rule_name']:
+        keyboard.append([InlineKeyboardButton(get_text("category_scope_shop", lang), callback_data=f"unc_shop:{target}")])
     # A bank transfer has nothing that stays the same when its statement is loaded again.
     if purchase['voucher'] or purchase['ledger_id']:
         keyboard.append([InlineKeyboardButton(get_text("category_scope_one", lang), callback_data=f"unc_one:{target}")])

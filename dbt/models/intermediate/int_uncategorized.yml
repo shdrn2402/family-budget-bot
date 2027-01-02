@@ -35,9 +35,8 @@ models:
         description: >-
           Name a rule in app.merchant_rules must have to give this row a category, in upper case. For a Bit payment
           with a known recipient the recipient, for another card purchase the shop or, without one, the merchant of the
-          statement, for a bank transfer its description, for a typed entry its name.
-        data_tests:
-          - not_null
+          statement, for a bank transfer its description, for a typed entry its name. Empty for a Bit payment whose
+          recipient is not known: all of them have the same text, so a rule would catch every one.
       - name: voucher
         description: >-
           Key for app.purchase_categories, the voucher of the Isracard statement without leading zeros.

@@ -241,6 +241,22 @@ async def test_a_bit_transfer_gets_a_rule_for_its_recipient(db: psycopg.AsyncCon
     assert await _all(db, "SELECT category_id FROM app.merchant_rules WHERE pattern = 'CAROL'") == [(CATEGORY_SWEETS,)]
 
 
+async def test_a_bit_transfer_to_an_unknown_recipient_has_only_this_purchase(
+    db: psycopg.AsyncConnection, dbt_table: None
+) -> None:
+    """All such transfers have the same text, so dbt gives no name for a rule."""
+    await _listed(db, "card/f/1", "העברה בBIT", rule_name=None, voucher="1")
+    await _listed(db, "card/f/2", "העברה בBIT", rule_name=None, voucher="2")
+    _, [[(_, purchase)], _] = await _command()
+
+    _, scopes = await _press(f"unc_cat:{purchase.split(':')[1]}:{CATEGORY_SWEETS}:0")
+    assert [row[0][1].split(":")[0] for row in scopes] == ["unc_one", "unc_tx"]
+
+    _, rows = await _choose("unc_one")
+    assert len(rows) == 1  # the other transfer is still there
+    assert await _all(db, CHOICES) == [("1", CATEGORY_SWEETS)]
+
+
 async def test_a_bank_transfer_has_only_the_whole_shop(db: psycopg.AsyncConnection, dbt_table: None) -> None:
     await _listed(db, "bank/f/1", "plumber", rule_name="NEW SHOP")
     _, [[(_, purchase)]] = await _command()

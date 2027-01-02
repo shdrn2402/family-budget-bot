@@ -6,7 +6,11 @@ WITH card_purchases AS
     SELECT
         concat_ws('/', 'card', purchases.file_name, purchases.row_number) AS spending_id,
         categories.bit_recipient,
-        coalesce(categories.bit_recipient, categories.shop, purchases.merchant) AS rule_name,
+        -- All Bit payments have the same text, so without a recipient a rule would catch every one of them.
+        CASE
+            WHEN categories.bit_recipient IS NOT NULL THEN categories.bit_recipient
+            WHEN purchases.merchant !~* 'BIT\M' THEN coalesce(categories.shop, purchases.merchant)
+        END AS rule_name,
         nullif(ltrim(purchases.voucher, '0'), '') AS voucher,
         -- Every payment of a purchase in instalments has its own voucher, and a category for one is for all.
         CASE

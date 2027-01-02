@@ -58,8 +58,8 @@ async def is_ready(conn: AsyncConnection) -> bool:
 
 
 async def list_open(conn: AsyncConnection) -> list[dict]:
-    """Everyone's rows that still have no category, newest first (key, spending_date, amount, item_name, rule_name,
-    voucher of a card purchase, ledger_id of a typed entry)."""
+    """Everyone's rows that still have no category, newest first (key, spending_date, amount, item_name, rule_name
+    or None if no rule may be made, voucher of a card purchase, ledger_id of a typed entry)."""
     cur = await conn.execute(f"SELECT * FROM ({_OPEN_ROWS}) AS open_rows ORDER BY spending_date DESC, spending_id;")
     return await cur.fetchall()
 
@@ -80,3 +80,8 @@ async def set_purchase_category(conn: AsyncConnection, voucher: str, category_id
         """,
         (voucher, category_id),
     )
+
+
+async def clear_purchase_category(conn: AsyncConnection, voucher: str) -> None:
+    """Forget the category of one card purchase, so that the rules decide again."""
+    await conn.execute("DELETE FROM app.purchase_categories WHERE voucher = %s;", (voucher,))
