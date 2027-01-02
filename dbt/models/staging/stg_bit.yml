@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: stg_bit
+    description: Completed payments of the Bit app, one row per line of an export, from start_date on.
+    columns:
+      - name: file_name
+        description: Export the row comes from. With row_number it identifies the row in raw_bit.
+        data_tests:
+          - not_null
+      - name: row_number
+        description: Place of the row in the export.
+        data_tests:
+          - not_null
+      - name: payment_date
+        description: Date of the payment.
+        data_tests:
+          - not_null
+      - name: direction
+        description: Debit for money sent, Credit for money received.
+        data_tests:
+          - not_null
+      - name: recipient
+        description: The other side of the payment, as in the export. For Credit it is the sender.
+      - name: amount
+        description: Amount in shekels, without a sign and without the fee.
+        data_tests:
+          - not_null
+      - name: payment_method
+        description: Where the money came from or went to, such as a card, the bank account or the Bit balance. As in the export, in Hebrew in the older ones.
+      - name: description
+        description: Text of the payment as in the export.

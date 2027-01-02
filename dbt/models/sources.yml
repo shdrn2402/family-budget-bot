@@ -9,10 +9,23 @@ sources:
         description: One row per line of an Isracard statement, all cards together.
       - name: raw_leumi
         description: One row per line of an account statement (FibiSave).
+      - name: raw_bit
+        description: One row per line of an export of the Bit app.
       - name: raw_bot
         description: One row per entry typed in the bot, as it was typed.
       - name: raw_bot_actions
         description: Edits and deletions of these entries made in the bot. The order of id is their order.
+
+  - name: app
+    description: Rules of the bot (migrations/). The bot writes them, dbt only reads them.
+    schema: app
+    tables:
+      - name: merchant_rules
+        description: >-
+          Category for a shop or a typed name. The first rule by priority and id wins. min_abs_amount is exclusive,
+          max_abs_amount inclusive.
+      - name: merchant_names
+        description: One name for the different spellings of a shop. pattern is a regular expression for the cleaned name.
 
   - name: budget
     description: Tables of the bot (migrations/).

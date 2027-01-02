@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: int_purchase_categories
+    description: >-
+      The category of every purchase, one row per row of stg_isracard. The rules are the ones the bot writes
+      to app.merchant_rules and app.merchant_names. All payments of a purchase in instalments have one category.
+      A table, so it is as fresh as the last dbt run.
+    columns:
+      - name: file_name
+        description: Statement the row comes from. With row_number it identifies the row in stg_isracard.
+        data_tests:
+          - not_null
+      - name: row_number
+        description: Place of the row in the statement.
+        data_tests:
+          - not_null
+      - name: shop
+        description: >-
+          Cleaned name of the shop: without digits, punctuation, words of Isracard and the legal suffix,
+          or the name from app.merchant_names. Empty if nothing is left of the name.
+      - name: bit_recipient
+        description: >-
+          Who got the money, for a payment with Bit: the recipient of a Bit payment with the same amount,
+          up to 3 days apart. Empty for other purchases and if there is no such payment.
+      - name: category_id
+        description: Category from budget.categories. Empty if nothing gives one.
+        data_tests:
+          - relationships:
+              arguments:
+                to: source('budget', 'categories')
+                field: id
+      - name: category_source
+        description: >-
+          What gave the category, in the order they are tried: hand (chosen in the bot for this purchase),
+          typed_entry (the entry paired in int_manual_matches), bit_recipient (a rule for the name of the recipient),
+          shop_rule (a rule for exactly this shop) or amount_rule (a rule for a part of the name, mostly with
+          limits for the amount). Empty without a category.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['hand', 'typed_entry', 'bit_recipient', 'shop_rule', 'amount_rule']

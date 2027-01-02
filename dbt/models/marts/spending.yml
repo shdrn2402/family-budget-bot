@@ -1,0 +1,73 @@
+version: 2
+
+models:
+  - name: spending
+    description: >-
+      Everything the family spent, one row per expense, from start_date on. Refunds are here too and reduce the spending.
+      From the bank account only cheques, interest, loan payments, bank fees, outgoing transfers and the fees of the ATM
+      are spending. These operations are not: card charges (the purchases are here one by one), cash withdrawals and
+      deposits (cash counts when it is spent), own transfers, savings (short, long and returned), a loan received,
+      early closing of a loan, salary, benefits and incoming transfers.
+      Of the cash entries and the entries waiting for a statement, income, internal transfers and savings are left out.
+      A table, so it is as fresh as the last dbt run.
+    columns:
+      - name: spending_id
+        description: Unique key, the source with the key of the row there. For an entry waiting for a statement it changes when the statement comes.
+        data_tests:
+          - unique
+          - not_null
+      - name: spending_date
+        description: Date the expense counts on. For an instalment the charge date.
+        data_tests:
+          - not_null
+      - name: spent_by
+        description: >-
+          Name of the person who spent the money, from the typed entry. Without an entry the card owner,
+          and Family for the bank account. Empty for unaccounted cash.
+      - name: paid_with
+        description: The card that was charged, Family for the bank account, or Cash.
+        data_tests:
+          - not_null
+      - name: item_name
+        description: >-
+          The cleaned name of the shop for a card, what was bought for an entry and for a transfer with an entry,
+          the description of the bank for its other operations.
+        data_tests:
+          - not_null
+      - name: category_id
+        description: Category from budget.categories. Empty if nothing gives one.
+        data_tests:
+          - relationships:
+              arguments:
+                to: source('budget', 'categories')
+                field: id
+      - name: category
+        description: Name of the category in Russian, or "Без категории".
+        data_tests:
+          - not_null
+      - name: parent_category
+        description: Name of the top category in Russian, or "Без категории". A top category is its own parent.
+        data_tests:
+          - not_null
+      - name: amount
+        description: Amount in shekels. Negative for an expense, positive for a refund.
+        data_tests:
+          - not_null
+      - name: category_source
+        description: >-
+          What gave the category. For a card see int_purchase_categories, for cash and waiting entries see stg_manual.
+          For the bank account operation_type (the kind of the operation), typed_entry (the paired entry)
+          or shop_rule (a rule for exactly this description). Empty without a category.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['hand', 'typed_entry', 'bit_recipient', 'shop_rule', 'amount_rule', 'operation_type', 'rule', 'ledger']
+      - name: source
+        description: >-
+          Where the expense comes from: card (Isracard statements), bank (the bank account), atm_fee (fees of cash
+          withdrawals), cash (cash entries) or waiting_entry (a card entry whose statement is not loaded yet).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['card', 'bank', 'atm_fee', 'cash', 'waiting_entry']

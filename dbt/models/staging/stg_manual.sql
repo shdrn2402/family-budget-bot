@@ -17,6 +17,7 @@ WITH ledger_entries AS
         amount,
         account_id,
         coalesce(manual_category_id, category_id) AS category_id,
+        CASE WHEN coalesce(manual_category_id, category_id) IS NOT NULL THEN 'ledger' END AS category_source,
         CASE WHEN source_type LIKE 'manual%' THEN NULL ELSE substr(external_id, length('isracard_') + 1) END AS voucher
     FROM {{ source('budget', 'transactions') }}
     -- An entry with a message_id is in raw_bot too, so here it would count twice.
@@ -44,6 +45,46 @@ last_actions AS
     GROUP BY user_id, message_id, item_no
 ),
 
+typed_entries AS
+(
+    SELECT
+        entries.user_id,
+        entries.message_id,
+        entries.item_no,
+        entries.expense_date AS entry_date,
+        coalesce(actions.new_name, entries.item_name) AS item_name,
+        entries.comment,
+        -- A new amount is kept as typed, so it can have a decimal comma.
+        abs(coalesce(replace(actions.new_amount, ',', '.')::numeric, entries.amount)) AS abs_amount,
+        entries.account_id,
+        actions.new_category_id::integer AS hand_category_id,
+        -- INCOME_KEYWORDS in bot/services/expense.py. As in the bot, a new name does not change them.
+        regexp_split_to_array(entries.item_name, '\s+')
+            && ARRAY['доход', 'зарплата', 'подработка', 'премия', 'плюс', 'income', 'salary'] AS has_income_word
+    FROM {{ source('raw', 'raw_bot') }} AS entries
+    LEFT JOIN last_actions AS actions USING (user_id, message_id, item_no)
+    WHERE actions.is_deleted IS NOT TRUE
+),
+
+categorized_entries AS
+(
+    SELECT
+        typed_entries.*,
+        -- A rule for the name with the comment goes before a rule for the name alone. 13 is the category "Other Income".
+        coalesce
+        (
+            typed_entries.hand_category_id,
+            full_name_rules.category_id,
+            item_name_rules.category_id,
+            CASE WHEN typed_entries.has_income_word THEN 13 END
+        ) AS category_id
+    FROM typed_entries
+    LEFT JOIN {{ ref('int_name_rules') }} AS full_name_rules
+        ON full_name_rules.name = upper(btrim(concat_ws(' ', typed_entries.item_name, typed_entries.comment)))
+    LEFT JOIN {{ ref('int_name_rules') }} AS item_name_rules
+        ON item_name_rules.name = upper(btrim(typed_entries.item_name))
+),
+
 bot_entries AS
 (
     SELECT
@@ -53,29 +94,25 @@ bot_entries AS
         entries.user_id,
         entries.message_id,
         entries.item_no,
-        entries.expense_date AS entry_date,
-        coalesce(actions.new_name, entries.item_name) AS item_name,
+        entries.entry_date,
+        entries.item_name,
         entries.comment,
-        -- The amount is typed without a sign. As in the bot, a category set by hand decides it:
+        -- The amount is typed without a sign. As in the bot, the category decides it:
         -- 1 is Income, 2 is Transfer, which keeps the sign of the words, the others are expenses.
-        -- The words are INCOME_KEYWORDS in bot/services/expense.py.
         CASE
             WHEN categories.parent_id = 1 THEN 1
-            WHEN actions.new_category_id IS NOT NULL AND categories.parent_id IS DISTINCT FROM 2 THEN -1
-            WHEN regexp_split_to_array(entries.item_name, '\s+')
-                && ARRAY['доход', 'зарплата', 'подработка', 'премия', 'плюс', 'income', 'salary']
-            THEN 1
+            WHEN categories.parent_id = 2 AND entries.has_income_word THEN 1
             ELSE -1
-        END
-        -- A new amount is kept as typed, so it can have a decimal comma.
-        * abs(coalesce(replace(actions.new_amount, ',', '.')::numeric, entries.amount)) AS amount,
+        END * entries.abs_amount AS amount,
         entries.account_id,
-        actions.new_category_id::integer AS category_id,
+        entries.category_id,
+        CASE
+            WHEN entries.hand_category_id IS NOT NULL THEN 'hand'
+            WHEN entries.category_id IS NOT NULL THEN 'rule'
+        END AS category_source,
         NULL::text AS voucher
-    FROM {{ source('raw', 'raw_bot') }} AS entries
-    LEFT JOIN last_actions AS actions USING (user_id, message_id, item_no)
-    LEFT JOIN {{ source('budget', 'categories') }} AS categories ON categories.id = actions.new_category_id::integer
-    WHERE actions.is_deleted IS NOT TRUE
+    FROM categorized_entries AS entries
+    LEFT JOIN {{ source('budget', 'categories') }} AS categories ON categories.id = entries.category_id
 ),
 
 all_entries AS
@@ -111,6 +148,7 @@ SELECT
     accounts.name->>'en' AS account,
     accounts.type AS account_type,
     all_entries.category_id,
+    all_entries.category_source,
     all_entries.voucher
 FROM all_entries
 LEFT JOIN {{ source('budget', 'accounts') }} AS accounts ON accounts.id = all_entries.account_id
