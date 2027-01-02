@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL
 
 from bot.db_migrate import downgrade_to, upgrade_to
 from bot.handlers.inline_menu import inline_menu_handler
-from budget_core.categorize import categorize
+from budget_core.categorize import clean_name
 from db import merchant_rules, pool, transactions
 from tests.integration.conftest import CATEGORY_RESTAURANTS, CATEGORY_SALARY, Household, connect
 from tests.integration.schema_snapshot import schema_snapshot
@@ -130,8 +130,9 @@ async def test_the_whole_shop_applies_to_the_next_statement(
 
     await _press(f"cat_shop:{tx_id}:{CATEGORY_SWEETS}:{tx_id}:")
 
-    rules = await merchant_rules.get_rules(db)
-    assert categorize(statement_text, -10, rules, await merchant_rules.get_names(db)) == CATEGORY_SWEETS
+    shop = clean_name(statement_text, await merchant_rules.get_names(db))
+    assert shop != statement_text
+    assert (await _rules(db))[shop] == CATEGORY_SWEETS
 
 
 async def test_a_bit_transfer_is_learned_with_its_comment(

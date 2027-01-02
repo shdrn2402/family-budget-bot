@@ -115,7 +115,6 @@ CATEGORY_SALARY = 11            # parent 1 (Income)
 CATEGORY_OTHER_INCOME = 13      # parent 1 (Income)
 CATEGORY_INTERNAL_TRANSFER = 15  # parent 2 (Transfer)
 CATEGORY_RESTAURANTS = 19       # parent 3 (Food)
-CATEGORY_CASH_WITHDRAWAL = 43   # parent 8 (Financial)
 
 
 @pytest.fixture

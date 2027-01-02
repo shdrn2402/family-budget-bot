@@ -29,6 +29,15 @@ async def _accounts(db: psycopg.AsyncConnection) -> list[tuple]:
     return [tuple(r.values()) for r in await cur.fetchall()]
 
 
+async def _rules(db: psycopg.AsyncConnection) -> list[tuple]:
+    """Every rule as (pattern, category_id, match_type, min_abs_amount, max_abs_amount), in the order they apply."""
+    cur = await db.execute(
+        "SELECT pattern, category_id, match_type, min_abs_amount, max_abs_amount "
+        "FROM app.merchant_rules ORDER BY priority, id"
+    )
+    return [tuple(r.values()) for r in await cur.fetchall()]
+
+
 async def test_loading_writes_accounts_aliases_rules_and_names(db: psycopg.AsyncConnection) -> None:
     counts = await household.apply(db, _example())
     await db.commit()
@@ -58,12 +67,12 @@ async def test_loading_writes_accounts_aliases_rules_and_names(db: psycopg.Async
 
 async def test_loading_twice_changes_nothing_the_second_time(db: psycopg.AsyncConnection) -> None:
     await household.apply(db, _example())
-    rules_before = await merchant_rules.get_rules(db)
+    rules_before = await _rules(db)
     counts = await household.apply(db, _example())
 
     assert counts["merchant rules unchanged"] == 4 and counts["merchant rules added"] == 0
     assert counts["merchant names unchanged"] == 2 and counts["merchant names added"] == 0
-    assert await merchant_rules.get_rules(db) == rules_before
+    assert await _rules(db) == rules_before
 
 
 async def test_learned_rules_stay_and_merchant_names_follow_the_file(db: psycopg.AsyncConnection) -> None:
@@ -75,7 +84,7 @@ async def test_learned_rules_stay_and_merchant_names_follow_the_file(db: psycopg
     counts = await household.apply(db, Household.model_validate(data))
 
     assert counts["merchant names removed"] == 1
-    assert "LEARNED SHOP" in [r.pattern for r in await merchant_rules.get_rules(db)]
+    assert "LEARNED SHOP" in [r[0] for r in await _rules(db)]
 
 
 async def test_roles_and_card_digits_can_move_between_accounts(db: psycopg.AsyncConnection) -> None:
@@ -92,13 +101,13 @@ async def test_rules_come_in_priority_then_id_order_and_learning_keeps_it(db: ps
     """#65 fixed: the order no longer depends on how Postgres returns rows; re-learning a rule
     (an upsert, which rewrites the row) doesn't move it."""
     await household.apply(db, _example())
-    patterns = [r.pattern for r in await merchant_rules.get_rules(db)]
+    patterns = [r[0] for r in await _rules(db)]
     assert patterns == ["FUEL DEMO", "FUEL DEMO", "CAFE DEMO", "SUPER DEMO"]  # priority 10 first
 
     await merchant_rules.learn(db, "learned a", 18, 1001)
     await merchant_rules.learn(db, "learned b", 18, 1001)
     await merchant_rules.learn(db, "learned a", 19, 1001)  # re-learned: its row is rewritten
-    assert [r.pattern for r in await merchant_rules.get_rules(db)] == patterns + ["LEARNED A", "LEARNED B"]
+    assert [r[0] for r in await _rules(db)] == patterns + ["LEARNED A", "LEARNED B"]
 
 
 async def test_typed_entries_use_exact_and_legacy_rules_without_an_amount_band(db: psycopg.AsyncConnection) -> None:
@@ -113,7 +122,7 @@ async def test_rule_names_are_stored_in_upper_case(db: psycopg.AsyncConnection) 
     counts = await household.apply(db, _example(merchant_rules=[{"pattern": "cafe demo", "category": 18}]))
 
     assert counts["merchant rules updated"] == 1
-    assert [(r.pattern, r.category_id) for r in await merchant_rules.get_rules(db)] == [("CAFE DEMO", 18)]
+    assert [r[:2] for r in await _rules(db)] == [("CAFE DEMO", 18)]
 
 
 async def test_unknown_categories_are_refused(db: psycopg.AsyncConnection) -> None:

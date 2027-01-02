@@ -40,9 +40,8 @@ This folder contains Telegram interaction logic. **Handlers must remain "thin"**
 ### 2.3 `bot/services/`
 This folder contains the core **business logic** and integrations.
 *   `llm.py`: Interaction with Gemini/LLM for natural language processing.
-*   `budget_core/categorize.py` (pure, outside `bot/`): cleans merchant names and applies the household's merchant rules and names, which are data in `app.merchant_rules` / `app.merchant_names`.
+*   `budget_core/categorize.py` (pure, outside `bot/`): cleans merchant names with the household's names, which are data in `app.merchant_names`. dbt applies the rules (`app.merchant_rules`) to the statements.
 *   `expense.py`: Complex expense processing pipelines.
-*   `importer.py`: Logic for parsing CSV/PDF bank statements.
 *   `voice.py`: Speech-to-text processing logic.
 *   `backup.py`: Automated backup orchestration.
 

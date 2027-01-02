@@ -10,8 +10,8 @@ accounts:                    # upserted by id
     name: {en: Alice Card, ru: Карта Алисы}
     type: card
     owner: 1001
-    card_last4: "1111"       # an Isracard file starting with these digits goes to this card
-    role: default_card       # Isracard files with unknown digits go here
+    card_last4: "1111"       # the last digits of the card, as in the names of its Isracard files
+    role: default_card
     aliases: [alicecard]
   - id: 2
     name: {en: Bob Card, ru: Карта Боба}
@@ -21,17 +21,17 @@ accounts:                    # upserted by id
   - id: 3
     name: {en: Family Bank, ru: Семейный счёт}
     type: card
-    role: bank               # bank statements and Bit bank lines
+    role: bank               # the bank account
     aliases: [bank]
   - id: 4
     name: {en: Shared Cash, ru: Наличные}
     type: cash
-    role: shared_cash        # where cash withdrawals land
+    role: shared_cash        # the family's cash
     aliases: [cash, нал]
   - id: 5
     name: {en: Transit (Bit), ru: Транзит (Bit)}
     type: transit
-    role: transit            # Bit balance and internal transfers
+    role: transit            # the Bit balance
     aliases: [transit]
 
 merchant_rules:              # cleaned merchant name -> category id (public category tree)

@@ -13,6 +13,7 @@ import pytest
 
 from bot.services.entry_checks import Entry, EntryError, Reason, check_message
 from bot.services.expense import TypedMessage, get_local_date, resolve_category_from_alias, save_expense_item
+from db import accounts
 from tests.integration.conftest import (
     CATEGORY_INTERNAL_TRANSFER,
     CATEGORY_OTHER_INCOME,
@@ -56,6 +57,13 @@ async def test_generic_card_word_resolves_to_the_users_own_card(
 
     assert mine.account_id == household.own_card_account
     assert theirs.account_id == household.other_card_account
+
+
+async def test_uploaders_own_card_account(db: psycopg.AsyncConnection, household: Household) -> None:
+    """Used for the word "card" in typed entries."""
+    assert (await accounts.find_owned_card(db, household.user_id))["id"] == household.own_card_account
+    assert (await accounts.find_owned_card(db, household.other_user_id))["id"] == household.other_card_account
+    assert await accounts.find_owned_card(db, 424242) is None
 
 
 async def test_any_error_returns_only_the_errors(db: psycopg.AsyncConnection, household: Household) -> None:
@@ -143,6 +151,43 @@ async def test_non_cash_entries_are_pending(
     entry = _entry(household, account_type=account_type)
     result = await save_expense_item(entry, CATEGORY_RESTAURANTS, _message(household), db, "manual_text")
     assert result["status"] == "pending"
+
+
+async def test_big_card_entry_is_pending(db: psycopg.AsyncConnection, household: Household) -> None:
+    """A typed card expense of any size is stored and waits for the statement."""
+    [entry] = (await check_message("sofa card 5000", household.user_id, db, DAY)).entries
+    result = await save_expense_item(entry, CATEGORY_RESTAURANTS, _message(household), db, "manual_text")
+    await db.commit()
+
+    assert await _transaction(db, result["id"]) == {
+        "user_id": household.user_id,
+        "account_id": household.own_card_account,
+        "category_id": CATEGORY_RESTAURANTS,
+        "amount": -5000,
+        "description": "sofa",
+        "comment": None,
+        "day": DAY,
+        "source_type": "manual_text",
+        "status": "pending",
+    }
+
+
+async def test_cash_income_is_confirmed_and_positive(db: psycopg.AsyncConnection, household: Household) -> None:
+    [entry] = (await check_message("bonus testcash 200", household.user_id, db, DAY)).entries
+    result = await save_expense_item(entry, CATEGORY_SALARY, _message(household), db, "manual_text")
+    await db.commit()
+
+    assert await _transaction(db, result["id"]) == {
+        "user_id": household.user_id,
+        "account_id": household.cash_account,
+        "category_id": CATEGORY_SALARY,
+        "amount": 200,
+        "description": "bonus",
+        "comment": None,
+        "day": DAY,
+        "source_type": "manual_text",
+        "status": "confirmed",
+    }
 
 
 @pytest.mark.parametrize(

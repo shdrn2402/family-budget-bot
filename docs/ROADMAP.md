@@ -31,7 +31,7 @@ Each stage ends in a deployable state with the bot still working. Known problems
 - [ ] Split into packages: `budget_core/` (domain types, parsers, rules), `bot/` (Telegram adapter), `db/` (repositories on a connection pool).
 - [ ] Parsers become pure functions returning typed records, with a parser version and statement-level metadata (statement period, card charge date).
 - [ ] Household-specific values move out of the code into database tables or private config. Seed data is split into a public category tree, private household data and a fake household for tests.
-- [x] Committed, hand-made statement fixtures for each format, with golden outputs (#34), plus a scenario dataset of named reconciliation cases (#36).
+- [x] Committed, hand-made statement fixtures for each format, with golden outputs (#34), plus a scenario dataset of named reconciliation cases (#36; removed with the old import, #159).
 - [x] Secret scanning (gitleaks) in pre-commit and CI (#32).
 
 ## Stage 2: Raw landing zone in S3
@@ -52,7 +52,7 @@ Each stage ends in a deployable state with the bot still working. Known problems
 - [ ] Terraform: S3 notifications on `anonymized/` start the loader.
 - [ ] dbt models: staging, then deduplication, reconciliation, internal transfers and categorization, then marts (transactions, period summaries, wallet balances, data completeness, anomalies).
 - [ ] Category overrides with an explicit scope (one transaction or a whole merchant), which resolves the global alias overwrite (#37).
-- [ ] `dbt build` runs in CI on the scenario fixtures; the dbt docs site is published.
+- [ ] `dbt build` runs in CI on fixtures; the dbt docs site is published.
 - [ ] The bot reads from the marts, and the in-process import path is removed.
 
 ## Stage 5: Orchestration and observability
