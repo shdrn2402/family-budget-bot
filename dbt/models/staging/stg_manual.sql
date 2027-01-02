@@ -56,8 +56,12 @@ bot_entries AS
         entries.expense_date AS entry_date,
         coalesce(actions.new_name, entries.item_name) AS item_name,
         entries.comment,
-        -- The amount is typed without a sign. The words are INCOME_KEYWORDS in bot/services/expense.py.
+        -- The amount is typed without a sign. As in the bot, a category set by hand decides it:
+        -- 1 is Income, 2 is Transfer, which keeps the sign of the words, the others are expenses.
+        -- The words are INCOME_KEYWORDS in bot/services/expense.py.
         CASE
+            WHEN categories.parent_id = 1 THEN 1
+            WHEN actions.new_category_id IS NOT NULL AND categories.parent_id IS DISTINCT FROM 2 THEN -1
             WHEN regexp_split_to_array(entries.item_name, '\s+')
                 && ARRAY['доход', 'зарплата', 'подработка', 'премия', 'плюс', 'income', 'salary']
             THEN 1
@@ -70,6 +74,7 @@ bot_entries AS
         NULL::text AS voucher
     FROM {{ source('raw', 'raw_bot') }} AS entries
     LEFT JOIN last_actions AS actions USING (user_id, message_id, item_no)
+    LEFT JOIN {{ source('budget', 'categories') }} AS categories ON categories.id = actions.new_category_id::integer
     WHERE actions.is_deleted IS NOT TRUE
 ),
 
